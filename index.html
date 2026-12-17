@@ -756,6 +756,7 @@ table.fair{min-width:780px}
         <select id="e_every"></select>
       </label>
     </div>
+    <label class="cbx" style="margin-bottom:12px"><input type="checkbox" id="e_offerEmail"><span>Weekly worth-an-offer email: on Sundays, the listings near you rated Close (just short of your deal line), each with the price that would make it a deal</span></label>
     <label class="f">Notes for the collector<span class="hint">Anything that decides a match, e.g. which models count</span><textarea id="e_notes" rows="3"></textarea></label>
     <div class="actions">
       <button type="button" class="btn danger" id="e_delete" hidden>Delete search</button>
@@ -1966,7 +1967,7 @@ function renderStrip(rows){
 }
 
 /* --- one listing row --- */
-const whyOpen=new Set(), histOpen=new Set(), noteOpen=new Set(), noteDraft=new Map();
+const whyOpen=new Set(), histOpen=new Set(), noteOpen=new Set(), noteDraft=new Map(), tgtOpen=new Set(), tgtDraft=new Map();
 // Compare side by side (v2.12): up to 4 listings, kept for this browser tab.
 const CMP_MAX=4;
 let CMP=(()=>{ try{ const v=JSON.parse(sessionStorage.getItem("ds.cmp")||"[]"); return Array.isArray(v)?v.map(String).slice(0,CMP_MAX):[]; }catch(e){ return []; } })();
@@ -1994,8 +1995,21 @@ function actsHtml(l){
   const m=markOf(l), outc=l.status==="passed" ? OUTCOME[m.outcome] : null, inCmp=CMP.includes(l.id);
   return `<div class="acts" role="group" aria-label="Mark this listing">${[["watching","Watch","Watching"],["contacted","Contacted","Contacted"],["passed","Pass",outc||"Passed"]].map(([v,t,on])=>`<button type="button" class="act${v==="passed"?" pass":""}" data-id="${esc(l.id)}" data-v="${v}" aria-pressed="${l.status===v}"${canWrite?"":" disabled"}>${l.status===v?on:t}</button>`).join("")}<button type="button" class="act cmp" data-cmp="${esc(l.id)}" aria-pressed="${inCmp}"${!inCmp && CMP.length>=CMP_MAX?" disabled":""}>${inCmp?"Comparing":"Compare"}</button></div>`;
 }
+// Watch line (v2.12): since when, and an optional target price; the PC run's email says when the price drops,
+// reaches the target or the ad goes away.
+function watchHtml(l){
+  const m=markOf(l), id=esc(l.id), t=num(m.target), p=num(l.price), bits=[];
+  if(m.at) bits.push(`watching since ${esc(monD(m.at))}`);
+  if(t!=null) bits.push(p!=null && p<=t ? `<strong class="flag">at or under your ${money(t)} target</strong>` : `tell me at ${money(t)}`);
+  const draft=tgtDraft.has(l.id) ? tgtDraft.get(l.id) : (t!=null ? String(t) : "");
+  const ui=tgtOpen.has(l.id)
+    ? `<span class="tnote tgt"><input class="field num" data-tgt="${id}" inputmode="numeric" maxlength="8" value="${esc(draft)}" placeholder="Tell me at $ (optional)" aria-label="Target price for this listing"><button type="button" class="tb" data-trk="savetgt" data-id="${id}">Save</button></span>`
+    : (canWrite ? `<button type="button" class="tb" data-trk="tgt" data-id="${id}" title="Deal Scout emails you when a watched listing's price drops, reaches your target or the ad goes away">${t!=null?"Change target":"Set a target price"}</button>` : "");
+  return `<span class="track">${bits.length?`<span class="tl">${bits.join(" · ")}</span>`:""}${ui}</span>`;
+}
 // Contact tracker line on a contacted listing (and on one closed as Bought or Dead).
 function trackHtml(l){
+  if(l.status==="watching") return watchHtml(l);
   const m=markOf(l), id=esc(l.id), closed=l.status==="passed" && OUTCOME[m.outcome];
   if(l.status!=="contacted" && !closed) return "";
   const bits=[];
@@ -2092,14 +2106,14 @@ function renderResults(){
   renderCmpBar();
   const list=$("list");
   list.classList.toggle("gallery", VIEW==="gallery");
-  const act=document.activeElement, keepNote=act && act.dataset && act.dataset.note, caret=keepNote ? act.selectionStart : null;
+  const act=document.activeElement, keep=act && act.dataset ? (act.dataset.note!=null ? ["note", act.dataset.note] : act.dataset.tgt!=null ? ["tgt", act.dataset.tgt] : null) : null, caret=keep ? act.selectionStart : null;
   if(!shown.length){
     const any=rows.length>0;
     list.innerHTML=`<div class="empty"><strong>${any?"Nothing matches these filters.":"No listings collected yet."}</strong><br>${any?`<button type="button" class="linkbtn" data-chip="all">Clear all filters</button>`:"The collector adds listings here after its next run."}</div>`;
     return;
   }
   list.innerHTML=shown.slice(0,400).map(VIEW==="gallery"?cardHtml:rowHtml).join("") + (shown.length>400?`<div class="note">Showing the first 400 of ${shown.length.toLocaleString("en-US")}. Narrow the filters to see the rest.</div>`:"");
-  if(keepNote){ const i=list.querySelector(`input[data-note="${CSS.escape(keepNote)}"]`); if(i){ i.focus({preventScroll:true}); try{ i.setSelectionRange(caret,caret); }catch(e){} } }
+  if(keep){ const i=list.querySelector(`input[data-${keep[0]}="${CSS.escape(keep[1])}"]`); if(i){ i.focus({preventScroll:true}); try{ i.setSelectionRange(caret,caret); }catch(e){} } }
 }
 
 /* --- the whole tab --- */
@@ -2115,10 +2129,15 @@ function renderSummary(s){
   el.hidden=false;
   el.innerHTML=`<div class="block-head"><div><span class="section-label">${esc(s.category||"Search")}${isOn(s)?"":" · off"}</span><h2 class="block-title">${esc(s.name)}</h2></div>${canWrite?`<button class="btn" id="editSearch" type="button">Edit search</button>`:""}</div>
     <div class="cols">
-      <div class="col"><dl class="terms"><dt>Keywords</dt><dd>${esc(s.keywords)}${s.exclude?`<span class="muted"> · not ${esc(s.exclude)}</span>`:""}</dd><dt>Deal rule</dt><dd>${rule}</dd><dt>Ceiling</dt><dd>${s.maxPrice?money(s.maxPrice):"none"}</dd>${kindRow}${yearsRow}</dl></div>
+      <div class="col"><dl class="terms"><dt>Keywords</dt><dd>${esc(s.keywords)}${s.exclude?`<span class="muted"> · not ${esc(s.exclude)}</span>`:""}</dd><dt>Deal rule</dt><dd>${rule}</dd><dt>Ceiling</dt><dd>${s.maxPrice?money(s.maxPrice):"none"}</dd>${kindRow}${yearsRow}<dt>Emails</dt><dd>${esc(emailText(s))}</dd></dl></div>
       <div class="col"><dl class="terms"><dt>Area</dt><dd>${s.zip?`within ${esc(s.radiusMi??"any")} mi of ${esc(s.zip)} counts as near you${s.shipOutside?`; farther only if it ships, priced with shipping${shipTxt}`:""}${kd.nearFirst?"; pickup listings rank first":""}`:"nationwide"}${fbAreaText(s)}</dd><dt>Sites</dt><dd>${(s.sources||[]).map(id=>esc(site(id).name)).join(", ")||"picked on the first run"}</dd><dt>Schedule</dt><dd>${esc(schedText(s))}</dd><dt>Last run</dt><dd>${run?`${esc(ago(run.at))}: ${esc(run.note||"")}`:"not yet"}</dd></dl></div>
     </div>`;
   const b=$("editSearch"); if(b) b.onclick=()=>openEditor(s);
+}
+// The search's emails (v2.12): deals or a digest, news on watched listings, and the Sunday worth-an-offer list.
+function emailText(s){
+  const a=s.alerts||"deals", base=a==="off"?"none":a==="digest"?"a daily digest of everything new":"checked deals as found";
+  return `${base}${a!=="off"?", plus news on listings you watch":""}${s.offerEmail?"; a worth-an-offer list on Sundays":""}`;
 }
 // Facebook is searched around named centers with its own radius in km (fbCenters, fbRadiusKm).
 function fbAreaText(s){
@@ -2234,6 +2253,7 @@ function statusPatch(v, pressed){
   if(pressed) return [{status:"new"}, "Mark cleared"];
   if(v==="contacted"){ const fu=localDay(Date.now()+FOLLOW_DAYS*DAY); return [{status:"contacted", contactedAt:new Date().toISOString(), followUp:fu, reply:null, outcome:null}, `Marked contacted. Follow up ${monD(fu)} if the seller hasn't replied.`]; }
   if(v==="passed") return [{status:"passed", outcome:null}, "Passed. Hidden from the open list."];
+  if(v==="watching") return [{status:"watching"}, "Watching. Set a target price on the row for word when it gets there."];
   return [{status:v}, `Marked ${v}`];
 }
 function trackAct(l, v, btn){
@@ -2241,6 +2261,10 @@ function trackAct(l, v, btn){
   if(v==="replied" || v==="noreply") return saveMark(l, {reply:pressed?null:v}, pressed?"Reply cleared":v==="replied"?"Seller replied":"No reply yet");
   if(v==="bought" || v==="dead") return saveMark(l, {status:"passed", outcome:v}, v==="bought"?"Marked bought. Closed out of the open list.":"Marked dead. Closed out of the open list.");
   if(v==="note"){ noteOpen.add(l.id); noteDraft.set(l.id, m.note||""); renderResults(); const i=$("list").querySelector(`input[data-note="${CSS.escape(l.id)}"]`); if(i){ i.focus(); i.setSelectionRange(i.value.length, i.value.length); } return; }
+  if(v==="tgt"){ tgtOpen.add(l.id); tgtDraft.set(l.id, m.target!=null?String(m.target):""); renderResults(); const i=$("list").querySelector(`input[data-tgt="${CSS.escape(l.id)}"]`); if(i){ i.focus(); i.select(); } return; }
+  if(v==="savetgt"){ const raw=String(tgtDraft.has(l.id)?tgtDraft.get(l.id):"").replace(/[^\d.]/g,""), t=raw===""?null:Math.round(num(raw)); tgtOpen.delete(l.id); tgtDraft.delete(l.id);
+    if(t===(num(m.target)??null)){ renderResults(); return; }
+    return saveMark(l, {target:t}, t!=null?`Target saved: you'll hear when it's ${money(t)} or less.`:"Target removed"); }
   if(v==="savenote"){ const t=String(noteDraft.has(l.id)?noteDraft.get(l.id):(m.note||"")).trim().slice(0,300); noteOpen.delete(l.id); noteDraft.delete(l.id);
     if(t===(m.note||"")){ renderResults(); return; }
     return saveMark(l, {note:t||null}, t?"Note saved":"Note removed"); }
@@ -2252,15 +2276,17 @@ $("list").addEventListener("click",e=>{
   const t=e.target.closest("[data-trk]"); if(t){ const l=listings.find(x=>x.id===t.dataset.id); if(l && canWrite) trackAct(l, t.dataset.trk, t); return; }
   const b=e.target.closest("button.act[data-v]"); if(!b || !db || !canWrite) return;
   const l=listings.find(x=>x.id===b.dataset.id); if(!l) return;
-  const [patch, msg]=statusPatch(b.dataset.v, b.getAttribute("aria-pressed")==="true");
+  const pressed=b.getAttribute("aria-pressed")==="true", [patch, msg]=statusPatch(b.dataset.v, pressed);
+  // Watch asks for an optional target price on the row (v2.12).
+  if(b.dataset.v==="watching" && !pressed && num(markOf(l).target)==null){ tgtOpen.add(l.id); tgtDraft.set(l.id,""); }
   saveMark(l, patch, msg);
 });
-$("list").addEventListener("input",e=>{ const i=e.target.closest("input[data-note]"); if(i) noteDraft.set(i.dataset.note, i.value); });
+$("list").addEventListener("input",e=>{ const i=e.target.closest("input[data-note]"); if(i) noteDraft.set(i.dataset.note, i.value); const t=e.target.closest("input[data-tgt]"); if(t) tgtDraft.set(t.dataset.tgt, t.value); });
 $("list").addEventListener("keydown",e=>{
-  const i=e.target.closest("input[data-note]"); if(!i) return;
-  const l=listings.find(x=>x.id===i.dataset.note); if(!l) return;
-  if(e.key==="Enter"){ e.preventDefault(); trackAct(l,"savenote"); }
-  else if(e.key==="Escape"){ e.stopPropagation(); noteOpen.delete(l.id); noteDraft.delete(l.id); renderResults(); }
+  const i=e.target.closest("input[data-note],input[data-tgt]"); if(!i) return;
+  const isT=i.dataset.tgt!=null, id=isT?i.dataset.tgt:i.dataset.note, l=listings.find(x=>x.id===id); if(!l) return;
+  if(e.key==="Enter"){ e.preventDefault(); trackAct(l, isT?"savetgt":"savenote"); }
+  else if(e.key==="Escape"){ e.stopPropagation(); (isT?tgtOpen:noteOpen).delete(l.id); (isT?tgtDraft:noteDraft).delete(l.id); renderResults(); }
 });
 $("chips").addEventListener("click",e=>{
   const o=e.target.closest("[data-only]"); if(o){ F[o.dataset.only]=true; syncPanel(); changed(); return; }
@@ -2291,7 +2317,7 @@ function cmpHtml(){
   const specs=r=>{ const sp=specsOf(r.l), bt=specDef(kindOf(r.s),"bindingType"); return [sp.waistMm!=null?`${sp.waistMm} mm underfoot`:"", sp.bindingType&&bt?`${optLabel(bt,sp.bindingType)} bindings`:sp.bindings==="none"?"flat":"", r.l.miles?miles(r.l.miles):""].filter(Boolean).map(esc).join("<br>")||"not stated"; };
   const ck=r=>{ const c=r.l.check; return !c?"not checked yet":esc(c.status==="passed"?"passed":c.status==="failed"?"failed":c.status==="caution"?"caution":"pending")+(c.summary?`<br><span class="note">${esc(c.summary)}</span>`:""); };
   const ps=r=>{ const x=priceStats(r.l); return x.changes?`${x.cuts} cut${x.cuts===1?"":"s"}, lowest ${money(x.low)}`:"no changes"; };
-  const mark=r=>{ const m=markOf(r.l), st=r.l.status||"new"; return esc(st==="passed"&&OUTCOME[m.outcome]?OUTCOME[m.outcome]:SLABEL[st]||st)+(m.note?`<br><span class="note">“${esc(m.note)}”</span>`:""); };
+  const mark=r=>{ const m=markOf(r.l), st=r.l.status||"new"; return esc(st==="passed"&&OUTCOME[m.outcome]?OUTCOME[m.outcome]:SLABEL[st]||st)+(st==="watching"&&num(m.target)!=null?`, target ${money(m.target)}`:"")+(m.note?`<br><span class="note">“${esc(m.note)}”</span>`:""); };
   return `<table class="cmp"><thead><tr><th scope="col"><span class="vh">Listing</span></th>${rows.map(r=>`<th scope="col">${thumbHtml(r.l,"cthumb")}<a href="${esc(r.l.url||"#")}" target="_blank" rel="noopener">${esc(titleWithYear(r.l))}</a><button type="button" class="linkbtn" data-cmprm="${esc(r.l.id)}" aria-label="Remove from compare">Remove</button></th>`).join("")}</tr></thead><tbody>
     ${line("Asking", r=>`<td class="amt">${money(r.l.price)}</td>`)}
     ${line("Shipping", r=>`<td>${ship(r)}</td>`)}
@@ -2729,6 +2755,7 @@ function openEditor(s){
   $("e_minYear").value=v.minYear??""; $("e_maxYear").value=v.maxYear??""; $("e_maxMiles").value=v.maxMiles??"";
   $("e_zip").value=v.zip||""; $("e_radius").value=v.radiusMi??""; $("e_areas").value=v.areas||""; $("e_extra").value=(v.extraUrls||[]).join("\n");
   $("e_shipOutside").checked=v.shipOutside===true; $("e_autoSites").checked=v.autoSites!==false;
+  $("e_offerEmail").checked=v.offerEmail===true;
   $("e_alerts").value=v.alerts||"deals"; $("e_branded").value=String(v.allowBranded===true); $("e_active").value=String(v.active!==false); $("e_notes").value=v.notes||"";
   const ch=[...new Set([...(SCHED.choices||[1,2,3,7]), everyDays(v)])].sort((a,b)=>a-b);
   $("e_every").innerHTML=ch.map(c=>`<option value="${c}">${esc(everyText(c))}</option>`).join(""); $("e_every").value=String(everyDays(v));
@@ -2764,7 +2791,7 @@ $("editor").addEventListener("submit", async e=>{
     zip:$("e_zip").value.trim(), radiusMi:num($("e_radius").value), areas:$("e_areas").value.trim(), shipOutside:$("e_shipOutside").checked,
     extraUrls:$("e_extra").value.split(/\s+/).map(x=>x.trim()).filter(x=>/^https?:\/\//.test(x)),
     sources:[...document.querySelectorAll('#e_sources input[data-src]:checked')].map(x=>x.value), autoSites:$("e_autoSites").checked,
-    alerts:$("e_alerts").value, allowBranded:$("e_branded").value==="true", active:$("e_active").value==="true", notes:$("e_notes").value.trim(),
+    alerts:$("e_alerts").value, offerEmail:$("e_offerEmail").checked, allowBranded:$("e_branded").value==="true", active:$("e_active").value==="true", notes:$("e_notes").value.trim(),
     everyDays:Math.max(1, Math.floor(num($("e_every").value)||1)), updatedAt:new Date().toISOString() };
   // v2.12 (Fix A): a search with Facebook centers keeps its Facebook radius (km) matched to its own radius (mi).
   if(edSearch && Array.isArray(edSearch.fbCenters) && edSearch.fbCenters.length && body.radiusMi!=null) body.fbRadiusKm=Math.max(2, Math.round(body.radiusMi*1.609));

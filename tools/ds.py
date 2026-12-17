@@ -18,11 +18,14 @@ Commands (run `ds.py help` for the list):
   score <searchId>                 market price and every deal-priced listing
   queue <searchId> refresh [--for cloud|pc]   what to re-open this run, in order, capped
   queue <searchId> photos          what needs a photo check or price re-confirm, best deal first
+  queue <searchId> watched         (v2.12) Cameron's watched listings whose price dropped, hit his target or went away
+  queue <searchId> offers          (v2.12) Close listings near you for the weekly worth-an-offer email, and whether it is due
   zip <zip> | city "<City, ST>"    coordinates; dist <lat> <lng> [--zip Z] miles
   upsert '<json>' | upsert -       add or update listings (object or array)
   check <id> '<json>'              set a listing's legitimacy check
   gone <id> ["note"]               mark a listing sold or expired
   alerted <id> [iso]               record that a deal email went out
+  watchsent <id> [<id> ...]        (v2.12) record that a watched listing's update went out in an email
   route <cloud|pc> <site> '<json>' write your own connection route for a site
   site <id> '<json>'               add or update a site's facts (not routes)
   search <id> '<json>'             update a search's fields (collectors never change active, everyDays, activeSince, runRequest)
@@ -1468,6 +1471,7 @@ OPS_FN = {
     "check": lambda st, a, at: op_check(st, a["id"], a["check"], at),
     "gone": lambda st, a, at: op_gone(st, a["id"], a.get("note"), at),
     "alerted": lambda st, a, at: op_alerted(st, a["id"], a.get("when"), at),
+    "watchsent": lambda st, a, at: op_watchsent(st, a["ids"], at),
     "route": lambda st, a, at: op_route(st, a["collector"], a["site"], a["route"], at),
     "site": lambda st, a, at: op_site(st, a["site"], a["facts"], at),
     "search": lambda st, a, at: op_search(st, a["id"], a["patch"], at),
@@ -1820,12 +1824,113 @@ def collector_sources(st, who):
     return {k for k, v in st.sites().items() if (v.get("how") or "cloud") == who}
 
 
+# ---------------------------------------------------------------- v2.12: price rating, watched listings, offers email
+def rating_cfg(rules):
+    r = (rules or {}).get("rating") or {}
+    g = lambda k, d: num(r.get(k)) if num(r.get(k)) is not None else d
+    return {"closePts": g("closePts", 10), "fairPct": g("fairPct", 10), "highPct": g("highPct", 30)}
+
+
+def is_bid(l):
+    return l.get("priceKind") == "bid" or bool(re.search(r"\bauction\b", str(l.get("title") or ""), re.I))
+
+
+def rate_of(l, s, sc, nums, rc):
+    """The page's price rating (rateOf in index.html): deal, close, fair, high, over or none."""
+    p = sc.get("pct")
+    if p is None or is_bid(l):
+        return "none"
+    thr = (num(s.get("dealPct")) if num(s.get("dealPct")) is not None else nums.get("dealPctDefault", 15)) / 100
+    if p >= thr:
+        return "deal"
+    if p >= thr - rc["closePts"] / 100:
+        return "close"
+    if p > -rc["fairPct"] / 100:
+        return "fair"
+    if p > -rc["highPct"] / 100:
+        return "high"
+    return "over"
+
+
+def deal_at(l, s, sc, nums):
+    """The asking price at or under which the listing crosses the deal line, its shipping counted (dealAt in index.html)."""
+    price = num(l.get("price"))
+    if not sc.get("ref") or price is None or is_bid(l):
+        return None
+    thr = (num(s.get("dealPct")) if num(s.get("dealPct")) is not None else nums.get("dealPctDefault", 15)) / 100
+    ship = (sc["cost"] - price) if sc.get("cost") is not None else 0
+    x = math.floor(sc["ref"] * (1 - thr) - ship)
+    if num(s.get("maxPrice")) is not None:
+        x = min(x, math.floor(num(s.get("maxPrice")) - ship))
+    return x if x > 0 else None
+
+
+def price_at(l, when):
+    """The listing's asking price at a past time: priceHistory holds each earlier price with when it was replaced."""
+    t = parse_iso(when) if when else None
+    if t is not None:
+        for h in l.get("priceHistory") or []:
+            at = parse_iso((h or {}).get("at"))
+            if at is not None and at > t and num(h.get("price")) is not None:
+                return num(h.get("price"))
+    return num(l.get("price"))
+
+
+def days_listed(l):
+    t = parse_iso(l.get("postedAt") or l.get("foundAt"))
+    return None if t is None else max(0, int((datetime.now(timezone.utc) - t).total_seconds() // 86400))
+
+
+def watch_reasons(l, mark, sc, pg):
+    """Why a watched listing goes in this run's email, or []. watchAlert (set by `ds watchsent`) is what the last
+    email said; before any, the baseline is the price when Cameron started watching (status.json at)."""
+    wa = l.get("watchAlert") or {}
+    price, target = num(l.get("price")), num(mark.get("target"))
+    out = []
+    if l.get("gone") or pg is not None:
+        if not wa.get("gone"):
+            out.append("gone" if l.get("gone") else f"probably gone (unseen {pg} d)")
+        return out
+    base = num(wa.get("price")) if wa.get("price") is not None else price_at(l, mark.get("at"))
+    if price is not None and base is not None and price < base:
+        out.append(f"price drop {money(base)} -> {money(price)}")
+    sent = num(wa.get("price"))
+    if price is not None and target is not None and price <= target and not (sent is not None and sent <= target):
+        out.append(f"at or under your {money(target)} target")
+    return out
+
+
+def offers_due(st, sid, now=None):
+    """(due, why) for the weekly worth-an-offer email of one search: Sunday (Denver time), or any day once a Sunday
+    was missed, and never twice in 6 days. Run records with offersEmailed: true mark the sends."""
+    cfg = schedule_cfg(st.rules())
+    now = now or datetime.now(timezone.utc)
+    last = None
+    for r in st.runs():
+        if r.get("searchId") == sid and r.get("offersEmailed") is True:
+            t = parse_iso(r.get("at"))
+            if t is not None and (last is None or t > last):
+                last = t
+    if last is not None and (now - last).total_seconds() < 6 * 86400:
+        return False, f"sent {to_local(last, cfg['tz']).strftime('%a %b %d')}"
+    sunday = to_local(now, cfg["tz"]).weekday() == 6
+    if sunday:
+        return True, "Sunday"
+    if last is not None and (now - last).total_seconds() >= 8 * 86400:
+        return True, "a Sunday was missed"
+    return False, "waits for Sunday"
+
+
 def cmd_queue(st, argv):
-    """queue <searchId> refresh|photos [--for cloud|pc] [--all] [--json]
+    """queue <searchId> refresh|photos|watched|offers [--for cloud|pc] [--all] [--json]
     refresh: open listings due for a price refresh, in the rules' order, capped at numbers.maxRefreshPerRun.
-    photos:  deal-priced listings that need the PC's photo check or a price re-confirm, best deal first."""
-    if len(argv) < 2 or argv[1] not in ("refresh", "photos"):
-        die("queue <searchId> refresh|photos [--for cloud|pc] [--all] [--json]")
+    photos:  deal-priced listings that need the PC's photo check or a price re-confirm, best deal first.
+    watched: (v2.12) listings Cameron watches whose price dropped, reached his target or went away since the last email.
+    offers:  (v2.12) Close-rated listings near you for the weekly worth-an-offer email, and whether that email is due."""
+    if len(argv) < 2 or argv[1] not in ("refresh", "photos", "watched", "offers"):
+        die("queue <searchId> refresh|photos|watched|offers [--for cloud|pc] [--all] [--json]")
+    if argv[1] in ("watched", "offers"):
+        return cmd_queue_mail(st, argv)
     sid, kind = argv[0], argv[1]
     s = st.searches().get(sid) or die(f"no search {sid}")
     # v2.7: a collector gets no work for a search that is off or not due this run.
@@ -1884,6 +1989,79 @@ def cmd_queue(st, argv):
     for l, sc, _, why in rows:
         print(line(l, sc) + f" | {why}")
     print(f"({len(rows)} of {total} {'due for refresh' if kind == 'refresh' else 'needing photo checks or a price re-confirm'})")
+
+
+def cmd_queue_mail(st, argv):
+    sid, kind = argv[0], argv[1]
+    s = st.searches().get(sid) or die(f"no search {sid}")
+    nd = not_due_here(st, sid)
+    if nd:
+        print("[]" if "--json" in argv else f"(0: {sid} is {nd}; skip it this run)")
+        return
+    rules = st.rules()
+    nums, rc = rules.get("numbers", {}), rating_cfg(rules)
+    L = st.all_listings()
+    marks = st.status()
+    mk = market_for(s, sid, L, nums)
+    sites = st.sites()
+    rows = []
+    head = ""
+    if kind == "watched" and s.get("alerts") == "off":
+        print("[]" if "--json" in argv else f"(0: {sid} has email alerts off)")
+        return
+    if kind == "offers":
+        if s.get("offerEmail") is not True:
+            print("[]" if "--json" in argv else f"(0: {sid} has the weekly worth-an-offer email off)")
+            return
+        due, why = offers_due(st, sid)
+        head = f"WEEKLY OFFERS EMAIL for {sid}: {'DUE this run (' + why + ')' if due else 'not due (' + why + ')'}"
+        if not due and "--all" not in argv:
+            print("[]" if "--json" in argv else f"(0: {head})")
+            return
+    for l in L.values():
+        if l.get("searchId") != sid or l.get("status") == "passed":
+            continue
+        sc = score(l, s, mk, nums)
+        pg = probably_gone(l, sc, sites, nums)
+        if kind == "watched":
+            if l.get("status") != "watching":
+                continue
+            why = watch_reasons(l, marks.get(l["id"]) or {}, sc, pg)
+            if not why:
+                continue
+            rows.append((l, sc, (0 if any("target" in w for w in why) else 1, -(sc["pct"] or -9)), "; ".join(why)))
+        else:
+            if l.get("gone") or pg is not None or outside_hidden(l, sc) or not sc["inRadius"]:
+                continue
+            if rate_of(l, s, sc, nums, rc) != "close":
+                continue
+            at, d = deal_at(l, s, sc, nums), days_listed(l)
+            why = (f"close: a deal at {money(at)}" if at else "close") + (f", listed {d} d" if d is not None else "") + \
+                  ("" if l.get("verified") is not False else ", ad not opened yet: open it first")
+            rows.append((l, sc, (-(sc["pct"] or 0), sc["homeDist"] if sc["homeDist"] is not None else 1e9), why))
+    rows.sort(key=lambda x: x[2])
+    if "--json" in argv:
+        print(json.dumps([dict(l, _score=sc, _why=why, _dealAt=deal_at(l, s, sc, nums), _daysListed=days_listed(l)) for l, sc, _, why in rows], indent=1, ensure_ascii=False))
+        return
+    if head:
+        print(head)
+    for l, sc, _, why in rows:
+        print(line(l, sc) + f" | {why}")
+    print(f"({len(rows)} {'watched listing(s) with news for Cameron' if kind == 'watched' else 'Close listing(s) near you'})")
+
+
+def op_watchsent(st, ids, at):
+    out = []
+    for lid in ids:
+        rel, m = st.find(lid)
+        if m is None:
+            out.append(f"{lid}: no such listing, skipped")
+            continue
+        l = m[lid]
+        l["watchAlert"] = {"price": num(l.get("price")), "at": at, "gone": bool(l.get("gone"))}
+        st.write(rel, m)
+        out.append(f"{lid}: watchAlert {money(l.get('price'))}")
+    return "; ".join(out)
 
 
 def cmd_due(st, argv):
@@ -2188,7 +2366,7 @@ def main():
         return
     c, a = argv[0], argv[1:]
     need = {"get": 1, "score": 1, "zip": 1, "city": 1, "dist": 4, "upsert": 1, "check": 2, "gone": 1,
-            "alerted": 1, "route": 3, "site": 2, "search": 2, "run": 1, "unpaste": 1, "listings": 1}
+            "alerted": 1, "watchsent": 1, "route": 3, "site": 2, "search": 2, "run": 1, "unpaste": 1, "listings": 1}
     if len(a) < need.get(c, 0):
         die(usage(c))
     try:
@@ -2236,6 +2414,8 @@ def dispatch(st, c, a):
         record(st, "gone", {"id": a[0], "note": a[1] if len(a) > 1 else None})
     elif c == "alerted":
         record(st, "alerted", {"id": a[0], "when": a[1] if len(a) > 1 else None})
+    elif c == "watchsent":
+        record(st, "watchsent", {"ids": list(a)})
     elif c == "route":
         route = parse_json_arg(a[2])
         if COLLECTOR and a[0] == COLLECTOR and isinstance(route, dict):
