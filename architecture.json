@@ -1,7 +1,7 @@
 {
  "title": "Two collectors and the page share one private data repo and one rules record",
- "version": "2.10",
- "builtFrom": "index.html + js/github-db.js, collectors/cloud.md and pc.md, tools/ds.py, rules.json v1.12 and fair-prices.json, as of Dec 17",
+ "version": "2.10.1",
+ "builtFrom": "index.html + js/github-db.js, collectors/cloud.md and pc.md, tools/ds.py, rules.json v1.13 and fair-prices.json, as of Dec 17",
  "updatedAt": "2026-12-17",
  "columns": [
   {
@@ -254,7 +254,7 @@
     "Named ski models are searched by name; Facebook gets at most 3 a run",
     "Works only searches that are on and due this run (rules.json SCHEDULE); no photo checks or deal emails for the others",
     "Ends every run with a check-in, even with nothing due or the PC offline (rules.json SCHEDULE, v1.10)",
-    "Table searches: Facebook gets at most 3 keyword searches per search a run, eBay one combined search in its Skis category (rules.json FAIR PRICES, v1.11)",
+    "Table searches: Facebook gets one search for every list keyword on every run (v1.13), eBay one combined search in its Skis category (rules.json FAIR PRICES, v1.11)",
     "A ski whose model year can't be settled gets a caution check and is never emailed as a deal, unless it is a deal even as the older version",
     "A search with an open Run now request is due whatever its schedule, and a run that has one is never treated as a repeat start (rules.json SCHEDULE, RUN NOW, v1.12)"
    ],
