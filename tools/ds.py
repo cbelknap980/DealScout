@@ -25,7 +25,7 @@ Commands (run `ds.py help` for the list):
   alerted <id> [iso]               record that a deal email went out
   route <cloud|pc> <site> '<json>' write your own connection route for a site
   site <id> '<json>'               add or update a site's facts (not routes)
-  search <id> '<json>'             update a search's fields (collectors never change active, everyDays, activeSince)
+  search <id> '<json>'             update a search's fields (collectors never change active, everyDays, activeSince, runRequest)
   due [--for cloud|pc] [--json]    which searches this run works on: on, and due by their frequency
   run '<json>'                     add a run record (only for a search that is due this run)
   beat [worked|nothing-due|skipped] ["note"]  this collector's check-in for the page, at the end of EVERY run
@@ -961,6 +961,11 @@ def probably_gone(l, sc, sites, nums):
 # unless it is marked skipped (PC offline, rules unreadable). Each collector keeps its own count, so a PC that was
 # off catches up on its next run. Due searches are worked out once per run and kept in .ds-due, so run records
 # written later in the same run don't change the answer.
+# Run now (v2.10, rules v1.12): the page's Run now button stamps runRequest (a time) on a search. A search that is on
+# is also due for a collector while that request is open for it: the collector has no counted run of the search
+# since the request, the request is under schedule.runNow.openHours (24) old, and the collector's last counted run
+# of the search is at least schedule.runNow.gapHours (3) old, so a forced pull can't repeat within 3 hours. Nothing
+# clears the request: the run that answers it is simply newer than it. Collectors never write runRequest.
 PLAN = ".ds-due"
 PLAN_HOURS = 4
 SKIP_NOTE = re.compile(r"PC offline|run skipped|rules record unreadable", re.I)
@@ -970,8 +975,11 @@ def schedule_cfg(rules):
     sc = (rules or {}).get("schedule") or {}
     ds = num(sc.get("dayStartHour"))
     runs = sc.get("runs") if isinstance(sc.get("runs"), dict) else {}
+    rn = sc.get("runNow") if isinstance(sc.get("runNow"), dict) else {}
+    gap, opn = num(rn.get("gapHours")), num(rn.get("openHours"))
     return {"tz": str(sc.get("timezone") or "America/Denver"), "dayStart": int(ds) if ds is not None else 17,
-            "runs": {k: [str(t) for t in (v if isinstance(v, list) else [v])] for k, v in runs.items()}}
+            "runs": {k: [str(t) for t in (v if isinstance(v, list) else [v])] for k, v in runs.items()},
+            "reqGapH": gap if gap is not None else 3, "reqOpenH": opn if opn is not None else 24}
 
 
 def _us_mountain_offset(dt):
@@ -1040,6 +1048,10 @@ def due_info(sid, s, runs, collector, cfg, now=None):
     last = last_run(runs, sid, collector)
     if not last:
         out.update(due=True, why="first run" if not collector else f"no {collector} run of it yet")
+        req = run_request(s, None, cfg, now)
+        if req["open"]:
+            out["asked"] = req["at"]
+            out["why"] += f"; Run now asked {req['when']}"
         return out
     out["last"] = last.get("at")
     since = s.get("activeSince")
@@ -1049,12 +1061,40 @@ def due_info(sid, s, runs, collector, cfg, now=None):
     every = "every day" if n == 1 else f"every {n} days"
     t = parse_iso(last.get("at"))
     when = to_local(t, cfg["tz"]).strftime("%a %b %d %I:%M %p").replace(" 0", " ") if t else "?"
+    req = run_request(s, last, cfg, now)
+    if req["open"]:
+        out["asked"] = req["at"]
+    also = f"; Run now asked {req['when']}" if req["open"] else ""
     if since and str(last.get("at") or "") < str(since):
-        out.update(due=True, why=f"turned on since its last run ({when})")
+        out.update(due=True, why=f"turned on since its last run ({when})" + also)
     elif today and nxt and today >= nxt:
-        out.update(due=True, why=f"{every}, last run {when}")
+        out.update(due=True, why=f"{every}, last run {when}" + also)
+    elif req["open"] and not req["wait"]:
+        out.update(due=True, why=f"Run now asked {req['when']}; last run {when}")
     else:
         out["why"] = f"{every}, last run {when}; next due {nxt:%a %b %d} from {cfg['dayStart'] % 12 or 12} {'pm' if cfg['dayStart'] >= 12 else 'am'}".replace(" 0", " ")
+        if req["open"]:
+            out["why"] += f"; Run now asked {req['when']} waits until {req['wait']} ({cfg['reqGapH']:g} h after that run)"
+    return out
+
+
+def run_request(s, last, cfg, now=None):
+    """Cameron's Run now request on a search, as one collector sees it (v2.10). `last` is that collector's last
+    counted run of the search. open: the request is newer than that run and under reqOpenH hours old. wait: the
+    local time it becomes due when the last run is under reqGapH hours old, else "". Same as runRequest() in
+    index.html."""
+    now = now or datetime.now(timezone.utc)
+    out = {"at": None, "open": False, "wait": "", "when": ""}
+    at = parse_iso((s or {}).get("runRequest"))
+    if not at or at > now + timedelta(minutes=10) or (now - at).total_seconds() > cfg["reqOpenH"] * 3600:
+        return out
+    lt = parse_iso((last or {}).get("at"))
+    if lt and lt >= at:
+        return out
+    fmt = lambda t: to_local(t, cfg["tz"]).strftime("%a %b %d %I:%M %p").replace(" 0", " ")
+    out.update(at=(s or {}).get("runRequest"), open=True, when=fmt(at))
+    if lt and (now - lt).total_seconds() < cfg["reqGapH"] * 3600:
+        out["wait"] = fmt(lt + timedelta(hours=cfg["reqGapH"]))
     return out
 
 
@@ -2181,8 +2221,8 @@ def dispatch(st, c, a):
         record(st, "site", {"site": a[0], "facts": parse_json_arg(a[1])})
     elif c == "search":
         patch = parse_json_arg(a[1])
-        if COLLECTOR and isinstance(patch, dict) and set(patch) & {"active", "everyDays", "activeSince"}:
-            die("search: active, everyDays and activeSince are Cameron's on/off switch and frequency; collectors never change them")
+        if COLLECTOR and isinstance(patch, dict) and set(patch) & {"active", "everyDays", "activeSince", "runRequest"}:
+            die("search: active, everyDays, activeSince and runRequest are Cameron's on/off switch, frequency and Run now button; collectors never change them")
         record(st, "search", {"id": a[0], "patch": patch})
     elif c == "run":
         run = parse_json_arg(a[0])
@@ -2195,6 +2235,9 @@ def dispatch(st, c, a):
             if sid not in plan["due"] and not exempt:
                 why = (plan["info"].get(sid) or {}).get("why") or "not due"
                 die(f"run: {sid} is {'off' if why == 'off' else 'not due this run (' + why + ')'}. Write run records only for the searches ds due lists, and don't search the others.")
+            # v2.10: the run that answers Cameron's Run now request says so, so the page can show it.
+            if sid in plan["due"] and (plan["info"].get(sid) or {}).get("asked") and not exempt:
+                run.setdefault("runNow", True)
         record(st, "run", {"run": run})
     elif c == "due":
         cmd_due(st, a)

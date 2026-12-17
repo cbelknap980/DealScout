@@ -196,6 +196,9 @@ details.fold .body{display:grid;gap:10px;margin-top:12px}
 .srmain .kindtag{font-family:var(--body);font-size:13px;font-weight:600;color:var(--muted);margin-left:8px}
 .srwhen{font-size:14.5px;color:var(--fg)}
 .srwhen b{font-weight:700;color:var(--head)}
+.srask{font-size:14px;color:var(--head);background:var(--sunk);border-radius:8px;padding:7px 10px;margin-top:3px}
+.srask .linkbtn{margin-left:6px;font-size:14px}
+.srside .btn{padding:6px 14px;font-size:14px}
 .sr .note{font-size:13.5px}
 .srside{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:flex-end}
 /* fair-price list (v2.9): a table search's models and prices, read-only, under its row on Searches */
@@ -698,7 +701,7 @@ const RULES = {
 let RULES_DOC = null;
 let FAIR = null;  // v2.9: fair-prices.json, the fair-price list the table searches are priced from (read only)
 const TABS = ["listings","searches","sites","checks","how"];
-const PAGE_VERSION = "2.9";
+const PAGE_VERSION = "2.10";
 let ARCH = null, archState = "loading";
 const EMPTY = document.getElementById("empty").outerHTML;
 const $ = id => document.getElementById(id);
@@ -729,8 +732,14 @@ function current(){ return searches.find(x=>x.id===selected) || searches.find(s=
    evening runs open a new day and the cloud's overnight and daytime runs belong to the evening before. A search is due
    for a collector when it is on and that collector hasn't run it yet, or it was turned on (activeSince) after that
    run, or everyDays search days have passed since. Runs marked skipped (PC offline) don't count. Off searches keep
-   their listings; nothing is read, refreshed, checked or emailed for them. */
-const SCHED_FALLBACK = {timezone:"America/Denver", dayStartHour:17, choices:[1,2,3,7], runs:{cloud:["00:06","06:06","12:06","18:06"], pc:["20:36"]}};
+   their listings; nothing is read, refreshed, checked or emailed for them.
+   Run now (v2.10, rules v1.12; same as ds.py run_request()): the Run now button stamps runRequest (a time) on a
+   search. While that request is open for a collector the search is also due at that collector's next run: open
+   means the collector has no counted run of the search since the request and the request is under
+   schedule.runNow.openHours (24) old. A collector that ran the search under schedule.runNow.gapHours (3) ago waits
+   until that run is 3 hours old. Nothing clears the request; the run that answers it is newer than it. The page
+   can't start a collector, so a run sooner than the next scheduled one is started from the Deal Scout chat. */
+const SCHED_FALLBACK = {timezone:"America/Denver", dayStartHour:17, choices:[1,2,3,7], runs:{cloud:["00:06","06:06","12:06","18:06"], pc:["20:36"]}, runNow:{gapHours:3, openHours:24}};
 let SCHED = SCHED_FALLBACK;
 const DAY = 864e5;
 function isOn(s){ return s?.active!==false; }
@@ -759,19 +768,36 @@ function dueDay(s, c, now){
   if(!last || (s.activeSince && String(last.at||"")<String(s.activeSince))) return today;
   const d0=searchDay(last.at); return d0==null ? today : Math.max(d0+everyDays(s), today);
 }
-// The next scheduled run that will search s: {at (ms), c, now (true when that run started within the last 90 min)}.
+// Cameron's Run now request on s as collector c sees it, or null when there is none open: {at, until (when it
+// stops forcing a run), from (when c's last run of s turns gapHours old; 0 when c hasn't run it)}.
+function runRequest(s, c, now){
+  now=now||Date.now(); const at=new Date(s?.runRequest||"").getTime(), rn=SCHED.runNow||{}, openH=rn.openHours??24, gapH=rn.gapHours??3;
+  if(!isOn(s) || isNaN(at) || at>now+6e5 || now-at>openH*36e5) return null;
+  const last=lastRunOf(s.id, c), lt=last ? new Date(last.at||"").getTime() : NaN;
+  if(!isNaN(lt) && lt>=Math.floor(at/1000)*1000) return null;
+  return {at, until:at+openH*36e5, from:isNaN(lt)?0:lt+gapH*36e5};
+}
+// Collector c's next run that will search s: {at (ms), c, now (true when that run started within the last 90 min),
+// asked (true when it is only due because of Run now)}.
+function nextRunOf(s, c, now){
+  if(!isOn(s)) return null;
+  now=now||Date.now(); let best=null;
+  const times=(SCHED.runs||{})[c]||[]; if(!times.length) return null;
+  for(let d=dueDay(s, c, now), k=0; k<3; d++, k++){
+    const start=d*DAY+(SCHED.dayStartHour??17)*36e5;
+    const cands=times.map(t=>{ const m=String(t).match(/^(\d{1,2}):(\d{2})$/); if(!m) return null; const mins=((+m[1])*60 + (+m[2]) - (SCHED.dayStartHour??17)*60 + 1440) % 1440; return fromWall(start+mins*6e4); })
+      .filter(t=>t!=null && t>=now-90*6e4).sort((a,b)=>a-b);
+    if(cands.length){ best={at:cands[0], c, now:cands[0]<=now}; break; }
+  }
+  const rq=runRequest(s, c, now);
+  if(rq){ const t=slotTimes(c, Math.max(rq.at, rq.from-1, now-90*6e4), rq.until)[0]; if(t!=null && (!best || t<best.at)) best={at:t, c, now:t<=now, asked:true}; }
+  return best;
+}
+// The next scheduled run that will search s, by either collector.
 function nextRun(s, now){
   if(!isOn(s)) return null;
   now=now||Date.now(); let best=null;
-  collectorsOf(s).forEach(c=>{
-    const times=(SCHED.runs||{})[c]||[]; if(!times.length) return;
-    for(let d=dueDay(s, c, now), k=0; k<3 && !(best && best.c===c); d++, k++){
-      const start=d*DAY+(SCHED.dayStartHour??17)*36e5;
-      const cands=times.map(t=>{ const m=String(t).match(/^(\d{1,2}):(\d{2})$/); if(!m) return null; const mins=((+m[1])*60 + (+m[2]) - (SCHED.dayStartHour??17)*60 + 1440) % 1440; return fromWall(start+mins*6e4); })
-        .filter(t=>t!=null && t>=now-90*6e4).sort((a,b)=>a-b);
-      if(cands.length){ const at=cands[0]; if(!best || at<best.at) best={at, c, now:at<=now}; break; }
-    }
-  });
+  collectorsOf(s).forEach(c=>{ const r=nextRunOf(s, c, now); if(r && (!best || r.at<best.at)) best=r; });
   return best;
 }
 // "today 6:06 pm", "tomorrow 12:06 am", "Tue Nov 24, 6:06 pm", in the schedule's time zone.
@@ -786,10 +812,10 @@ function whenText(ms){
 function lastRunAny(s){ return lastRunOf(s.id, null); }
 // One line about a search's schedule: "Every 3 days · last run 5 h ago · next Tue Nov 24, 6:06 pm".
 function schedText(s){
-  const last=lastRunAny(s), lastT=last?`last run ${ago(last.at)}`:"hasn't run yet";
+  const last=lastRunAny(s), lastT=last?`last run ${ago(last.at)}${last.runNow?" (Run now)":""}`:"hasn't run yet";
   if(!isOn(s)) return `Off · ${last?lastT:"never run"}`;
   const nx=nextRun(s);
-  const nxT=!nx ? "" : nx.now ? "running now" : (!last || (s.activeSince && String(last.at||"")<String(s.activeSince))) ? `starts ${whenText(nx.at)}` : `next ${whenText(nx.at)}`;
+  const nxT=!nx ? "" : nx.now ? "running now" : (!last || (s.activeSince && String(last.at||"")<String(s.activeSince))) ? `starts ${whenText(nx.at)}` : `next ${whenText(nx.at)}${nx.asked?" (Run now)":""}`;
   return [everyText(everyDays(s)), lastT, nxT].filter(Boolean).join(" · ");
 }
 
@@ -1285,7 +1311,8 @@ function applyRulesDoc(doc){
     timezone: ok && typeof sc.timezone==="string" ? sc.timezone : SCHED_FALLBACK.timezone,
     dayStartHour: ok && num(sc.dayStartHour)!=null ? num(sc.dayStartHour) : SCHED_FALLBACK.dayStartHour,
     choices: ok && Array.isArray(sc.choices) && sc.choices.every(x=>num(x)>=1) ? sc.choices.map(Number) : SCHED_FALLBACK.choices,
-    runs: ok && sc.runs && typeof sc.runs==="object" ? Object.fromEntries(Object.entries(sc.runs).map(([c,v])=>[c,(Array.isArray(v)?v:[v]).map(String)])) : SCHED_FALLBACK.runs
+    runs: ok && sc.runs && typeof sc.runs==="object" ? Object.fromEntries(Object.entries(sc.runs).map(([c,v])=>[c,(Array.isArray(v)?v:[v]).map(String)])) : SCHED_FALLBACK.runs,
+    runNow: {gapHours: ok && num(sc.runNow?.gapHours)!=null ? num(sc.runNow.gapHours) : SCHED_FALLBACK.runNow.gapHours, openHours: ok && num(sc.runNow?.openHours)!=null ? num(sc.runNow.openHours) : SCHED_FALLBACK.runNow.openHours}
   };
 }
 function renderRules(){
@@ -1318,6 +1345,16 @@ function fairHtml(s){
     <p class="note">Used with bindings. A deal is ${thr}% or more under the fair price, shipping counted. Only these models, versions and lengths belong in this search; anything else it finds goes to Outside search. Prices come from your list${FAIR?.source?` (${esc(FAIR.source)})`:""}: send an updated one in the build chat to change them.</p>
   </details>`;
 }
+// The line under a search while its Run now request is waiting on the cloud collector, or "".
+function runNowText(s, now){
+  now=now||Date.now(); const rq=runRequest(s, "cloud", now); if(!rq) return "";
+  const cl=nextRunOf(s, "cloud", now), pc=collectorsOf(s).includes("pc") ? nextRunOf(s, "pc", now) : null;
+  let t=`Run now asked ${pastText(rq.at)}. `;
+  t += !cl ? "It waits for the next cloud run." : cl.now ? "The cloud run going now picks it up." : `The cloud picks it up ${whenText(cl.at)}.`;
+  if(pc && !pc.now) t+=` The PC's sites and photo checks follow at the PC run ${whenText(pc.at)}.`;
+  if(!(cl && cl.now)) t+=` To start the cloud run sooner, say "run now" in the Deal Scout chat${rq.from>now?` after ${whenText(rq.from)} (${(SCHED.runNow||{}).gapHours??3} hours after its last run)`:""}.`;
+  return t;
+}
 function renderSearches(){
   const on=searches.filter(isOn).length, n=searches.length;
   $("srHead").textContent = !searchesLoaded ? "Loading your searches…" : !n ? "No searches yet." : on===n ? (n===1?"Your search is on.":`All ${n} searches are on.`) : !on ? "Every search is off." : `${on} of ${n} searches on.`;
@@ -1325,26 +1362,29 @@ function renderSearches(){
   $("srList").innerHTML = searches.map(s=>{
     const o=isOn(s), kd=kindOf(s), open=openOf(s), deals=open.filter(l=>score(l,s).isDeal).length, busy=srBusy.has(s.id), dis=!canWrite||busy;
     const counts=`${open.length.toLocaleString("en-US")} open listing${open.length===1?"":"s"}${deals?` · ${deals} checked deal${deals===1?"":"s"}`:""}`;
+    const ask=o ? runNowText(s) : "";
     return `<div class="sr${o?"":" off"}" data-id="${esc(s.id)}">
       <button type="button" class="sw" role="switch" aria-checked="${o}" data-sw="${esc(s.id)}" aria-label="${esc(s.name)} search"${dis?" disabled":""}><span class="track"></span><span>${o?"On":"Off"}</span></button>
       <div class="srmain">
         <h3>${esc(s.name||"Untitled")}<span class="kindtag">${esc(kd.label||"")}</span></h3>
         <div class="srwhen">${esc(schedText(s))}</div>
+        ${ask?`<div class="srask">${esc(ask)}${canWrite?` <button type="button" class="linkbtn" data-unrun="${esc(s.id)}"${dis?" disabled":""}>Cancel</button>`:""}</div>`:""}
         <div class="note">${o?counts:`${counts}. Listings stay; prices aren't refreshed while it's off.`}</div>
       </div>
       <div class="srside">
         <label class="srfreq">How often <select data-freq="${esc(s.id)}"${dis?" disabled":""} aria-label="How often ${esc(s.name)} runs">${choices.map(c=>`<option value="${c}"${c===everyDays(s)?" selected":""}>${esc(everyText(c))}</option>`).join("")}</select></label>
+        ${canWrite && o && !ask?`<button type="button" class="btn" data-run="${esc(s.id)}"${dis?" disabled":""} aria-label="Run ${esc(s.name)} now">Run now</button>`:""}
         <button type="button" class="linkbtn" data-goto="${esc(s.id)}">Listings</button>${canWrite?`<button type="button" class="linkbtn" data-edit="${esc(s.id)}">Edit</button>`:""}
       </div>
       ${fairHtml(s)}
     </div>`; }).join("") || (searchesLoaded?`<div class="empty"><strong>No saved searches yet.</strong><br>Start one with + New search.</div>`:"");
   $("srNew").hidden=!canWrite;
-  $("srNote").textContent = `A day here runs from ${((SCHED.dayStartHour??17)%12)||12} ${(SCHED.dayStartHour??17)<12?"am":"pm"} to ${((SCHED.dayStartHour??17)%12)||12} ${(SCHED.dayStartHour??17)<12?"am":"pm"}, Denver time, so "every day" means one cloud pass and one PC pass each evening. Every run checks in here when it ends, even one that finds nothing due; a run more than ${BEAT_GRACE_H} hours old with no check-in counts as missed.`;
+  $("srNote").textContent = `A day here runs from ${((SCHED.dayStartHour??17)%12)||12} ${(SCHED.dayStartHour??17)<12?"am":"pm"} to ${((SCHED.dayStartHour??17)%12)||12} ${(SCHED.dayStartHour??17)<12?"am":"pm"}, Denver time, so "every day" means one cloud pass and one PC pass each evening. Every run checks in here when it ends, even one that finds nothing due; a run more than ${BEAT_GRACE_H} hours old with no check-in counts as missed. Run now adds a search to the next cloud run even when it isn't due, at most once every ${(SCHED.runNow||{}).gapHours??3} hours per search.`;
   renderCollectors();
 }
-async function patchSearch(id, patch, okMsg, el){
+async function patchSearch(id, patch, okMsg, el, focusKey){
   if(!db || !canWrite){ toast("Saving isn't available in this view."); return false; }
-  const key=el ? (el.dataset.sw!=null ? "data-sw" : el.dataset.freq!=null ? "data-freq" : null) : null, focused=el && document.activeElement===el;
+  const key=focusKey || (el ? (el.dataset.sw!=null ? "data-sw" : el.dataset.freq!=null ? "data-freq" : null) : null), focused=el && document.activeElement===el;
   srBusy.add(id); if(el) el.disabled=true; if(tab==="searches") renderSearches();
   try{ await db.collection("searches").doc(id).update({...patch, updatedAt:new Date().toISOString()}); toast(okMsg(), 5000); return true; }
   catch(e){ toast("Couldn't save that change. Try again."); return false; }
@@ -1361,7 +1401,20 @@ function setSearchEvery(id, n, el){
   return patchSearch(id, {everyDays:n}, ()=>{ const x=searches.find(y=>y.id===id)||s, nx=isOn(x)?nextRun({...x, everyDays:n}):null;
     return `${s.name} now runs ${everyText(n).toLowerCase()}.${nx?` Next: ${nx.now?"the run going now":whenText(nx.at)}.`:isOn(x)?"":" It's off, so nothing runs until you turn it on."}`; }, el);
 }
+// Run now (v2.10): stamp the request; the collectors' next run (or one started from the chat) answers it.
+function askRunNow(id, el){
+  const s=searches.find(x=>x.id===id); if(!s || !isOn(s)) return;
+  const at=new Date().toISOString();
+  return patchSearch(id, {runRequest:at}, ()=>{ const x={...(searches.find(y=>y.id===id)||s), runRequest:at}, cl=nextRunOf(x, "cloud");
+    return `Run now saved for ${s.name}. ${!cl?"It runs at the next cloud run.":cl.now?"The cloud run going now picks it up.":`The cloud picks it up ${whenText(cl.at)}.`}`; }, el, "data-unrun");
+}
+function cancelRunNow(id, el){
+  const s=searches.find(x=>x.id===id); if(!s) return;
+  return patchSearch(id, {runRequest:null}, ()=>`Run now cancelled for ${s.name}.`, el, "data-run");
+}
 $("srList").addEventListener("click",e=>{
+  const rn=e.target.closest("[data-run]"); if(rn){ askRunNow(rn.dataset.run, rn); return; }
+  const un=e.target.closest("[data-unrun]"); if(un){ cancelRunNow(un.dataset.unrun, un); return; }
   const sw=e.target.closest("[data-sw]"); if(sw){ const s=searches.find(x=>x.id===sw.dataset.sw); if(s) setSearchOn(s.id, !isOn(s), sw); return; }
   const g=e.target.closest("[data-goto]"); if(g){ selected=g.dataset.goto; try{localStorage.setItem("ds.sel",selected)}catch(err){} openPanel=null; setTab("listings"); return; }
   const ed=e.target.closest("[data-edit]"); if(ed){ const s=searches.find(x=>x.id===ed.dataset.edit); if(s) openEditor(s); }
