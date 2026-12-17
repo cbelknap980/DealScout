@@ -1,6 +1,14 @@
 <!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
 <script src="js/github-db.js"></script>
 <title>Deal Scout</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#f3efe6">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Deal Scout">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,500;0,8..60,600;1,8..60,400&family=Source+Sans+3:wght@400;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
@@ -435,6 +443,86 @@ body.sheet-open{overflow:hidden}
   dl.terms dt{margin-top:6px}
   .event{grid-template-columns:minmax(0,1fr)}
 }
+/* v2.12: photos on rows and the gallery, price rating, new tags, price history, contact tracker, compare */
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+#list .row{grid-template-columns:88px 124px minmax(0,1fr) auto}
+.thumb{grid-row:span 2;align-self:start;width:88px;aspect-ratio:1;border-radius:8px;overflow:hidden;background:var(--sunk);display:block;position:relative}
+.thumb img,.gimg img,.cthumb img{width:100%;height:100%;object-fit:cover;display:block}
+.thumb.noimg::after,.gimg.noimg::after,.cthumb.noimg::after{content:"No photo";position:absolute;inset:0;display:grid;place-items:center;font-size:11.5px;color:var(--muted)}
+.pill.rate{border:0;cursor:pointer;font-family:var(--mono);font-size:12px;font-weight:600;text-decoration:underline dotted;text-underline-offset:3px}
+.pill.hi{background:transparent;color:var(--bad);box-shadow:inset 0 0 0 1px var(--bad-soft)}
+.row .price .pct,.row .price .dat,.gtop .pct,.gtop .dat{font-size:12.5px;color:var(--muted);white-space:nowrap}
+.newtag{display:inline-block;background:var(--accent);color:#fff;font-family:var(--body);font-size:11px;font-weight:700;border-radius:999px;padding:1px 7px;margin-right:7px;vertical-align:2px}
+.seg .newc{font-size:11.5px;font-weight:700;color:var(--accent)}
+.seg button[aria-pressed="true"] .newc{color:#f3c9a8}
+.meta .why{flex-basis:100%;color:var(--fg);background:var(--sunk);border-radius:8px;padding:8px 10px;font-size:13.5px;line-height:1.45}
+.meta .hist{flex-basis:100%;font-family:var(--mono);font-size:13px;color:var(--fg)}
+.meta .hbtn{font-size:14px}
+.meta .track{flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;color:var(--fg)}
+.meta .track .due,.linkbtn.due{color:var(--accent)}
+.tb{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:2px 10px;font:600 12.5px var(--body);color:var(--head);cursor:pointer}
+.tb:hover{border-color:var(--ink)}
+.tb[aria-pressed="true"]{background:var(--ink);color:var(--ink-fg);border-color:var(--ink)}
+.tb:disabled{opacity:.5;cursor:default}
+.tnote{display:flex;gap:6px;flex:1 1 260px;min-width:0}
+.tnote .field{flex:1 1 auto;min-width:0;padding:5px 10px;font-size:14px}
+.chiprow{display:flex;gap:8px 12px;align-items:flex-start;justify-content:space-between}
+.chiprow .chips{flex:1 1 auto;min-width:0}
+.chips .extras{display:inline-flex;flex-wrap:wrap;gap:4px 12px;align-items:center}
+.vtog{display:inline-flex;flex:none;border:1px solid var(--line);border-radius:999px;overflow:hidden;background:var(--surface)}
+.vtog button{border:0;background:none;padding:4px 12px;font:600 13px var(--body);color:var(--head);cursor:pointer}
+.vtog button[aria-pressed="true"]{background:var(--ink);color:var(--ink-fg)}
+#list.gallery{grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+#list.gallery > .note,#list.gallery > .empty{grid-column:1/-1}
+.gcard{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;display:grid;grid-template-rows:auto 1fr;min-width:0}
+.gcard.passed{opacity:.55}
+.gimg{display:block;aspect-ratio:4/3;background:var(--sunk);position:relative}
+.gbody{padding:10px 12px 12px;display:grid;gap:6px;align-content:start;min-width:0}
+.gtop{display:flex;gap:6px 8px;align-items:baseline;flex-wrap:wrap}
+.gtop .amt{font-family:var(--mono);font-size:18px;color:var(--head)}
+.gcard .title{font-weight:600;font-size:15px;line-height:1.3;min-width:0;overflow-wrap:anywhere}
+.gcard .title a{color:var(--head);text-decoration:none;border-bottom:1px solid var(--line)}
+.gcard .meta{font-size:13px;gap:2px 10px}
+.gcard .acts{grid-row:auto;justify-content:flex-start;align-self:end}
+.gcard .act{padding:4px 10px;font-size:12.5px}
+.cmpbar{position:sticky;bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:6;background:var(--ink);color:var(--ink-fg);border-radius:999px;padding:7px 8px 7px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px;font-weight:600;box-shadow:0 6px 20px rgba(20,38,61,.22)}
+.cmpbar .cmpbtns{display:flex;gap:12px;align-items:center}
+.cmpbar .linkbtn{color:var(--ink-fg);text-decoration-color:rgba(246,242,234,.4)}
+.cmpbar .btn.primary{background:var(--ink-fg);color:var(--ink);border-color:var(--ink-fg)}
+.cmpbar .btn:disabled{opacity:.5;cursor:default}
+dialog.cmpdlg{border:0;padding:0;background:transparent;width:min(1100px,calc(100vw - 24px));max-width:none;max-height:calc(100vh - 24px);overflow:visible}
+dialog.cmpdlg::backdrop{background:rgba(34,44,55,.45)}
+.cmpbox{background:var(--surface);border-radius:14px;padding:14px 18px 16px;display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:10px;max-height:calc(100vh - 24px)}
+.cmphead{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.cmphead h2{font-family:var(--display);font-size:22px;color:var(--head);margin:0}
+.cmpwrap{overflow:auto;min-height:0}
+table.cmp{border-collapse:collapse;font-size:14px;width:100%}
+table.cmp thead th{vertical-align:top;text-align:left;padding:0 12px 10px;min-width:160px;font-weight:600;font-size:14px;color:var(--head)}
+table.cmp thead th:first-child{min-width:0;padding-left:0}
+table.cmp thead th a{color:var(--head);display:block;margin:6px 0 4px;overflow-wrap:anywhere}
+.cthumb{display:block;aspect-ratio:4/3;border-radius:8px;overflow:hidden;background:var(--sunk);position:relative}
+table.cmp tbody th{position:sticky;left:0;z-index:1;background:var(--surface);text-align:left;color:var(--muted);font-weight:600;font-size:13px;padding:7px 12px 7px 0;white-space:nowrap;vertical-align:top;border-bottom:1px solid var(--line)}
+table.cmp td{padding:7px 12px;vertical-align:top;border-bottom:1px solid var(--line)}
+table.cmp td.amt{font-family:var(--mono)}
+table.cmp td.best{background:var(--good-soft);color:var(--good);font-weight:600}
+table.cmp td .note{font-size:12.5px;font-weight:400}
+table.fair{min-width:780px}
+@media (max-width:640px){
+  #list .row{grid-template-columns:64px minmax(0,1fr);gap:4px 12px}
+  #list .row .thumb{width:64px;grid-column:1;grid-row:span 2}
+  #list .row .price,#list .row .title{grid-column:2}
+  #list .row .meta,#list .row .acts{grid-column:1/-1}
+  #list.gallery{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .gbody{padding:8px 10px 10px}
+  .gtop .amt{font-size:16px}
+  .gcard .title{font-size:14px}
+  .gcard .meta{font-size:12.5px}
+  .gcard .act{padding:3px 8px;font-size:12px}
+  .tnote{flex-basis:100%}
+  .tnote .field{font-size:16px}
+  table.cmp thead th{min-width:136px}
+  .cmpbox{padding:12px 12px 14px}
+}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 
@@ -504,10 +592,11 @@ body.sheet-open{overflow:hidden}
             <button type="button" class="btn" id="fopen" aria-controls="fpanel" aria-expanded="false">Filters</button>
             <select id="fsort" class="field" aria-label="Sort"></select>
           </div>
-          <div class="chips" id="chips" aria-live="polite"></div>
+          <div class="chiprow"><div class="chips" id="chips" aria-live="polite"></div><span class="vtog" id="vtog" role="group" aria-label="View"><button type="button" data-view="list" aria-pressed="true">List</button><button type="button" data-view="gallery" aria-pressed="false">Photos</button></span></div>
           <section class="list" id="list">
             <div class="empty" id="empty"><strong>No saved searches yet.</strong><br>Start one with + New search. The collector picks it up on its next run and listings land here.</div>
           </section>
+          <div class="cmpbar" id="cmpBar" role="region" aria-label="Compare" hidden></div>
         </div>
       </div>
     </section>
@@ -525,6 +614,10 @@ body.sheet-open{overflow:hidden}
         <div class="block-head"><div><span class="section-label">Collector runs</span><h2 class="block-title" id="collTitle">Checking on the collectors…</h2></div></div>
         <div class="colls" id="collList"></div>
         <p class="note" id="srNote"></p>
+      </section>
+      <section class="block" id="installBlock" aria-labelledby="installTitle">
+        <div class="block-head"><div><span class="section-label">On your phone</span><h2 class="block-title" id="installTitle">Put Deal Scout on your home screen.</h2></div><button type="button" class="btn" id="installGo" hidden>Install</button></div>
+        <p class="note">It then opens full screen from its own icon, like an app. iPhone: open this page in Safari, tap Share, then Add to Home Screen. Android or a computer with Chrome or Edge: tap Install here, or Install app in the browser menu. On iPhone the home-screen copy keeps its own storage, so the first time it opens it asks for your access token again.</p>
       </section>
     </section>
 
@@ -663,6 +756,7 @@ body.sheet-open{overflow:hidden}
         <select id="e_every"></select>
       </label>
     </div>
+    <label class="cbx" style="margin-bottom:12px"><input type="checkbox" id="e_offerEmail"><span>Weekly worth-an-offer email: on Sundays, the listings near you rated Close (just short of your deal line), each with the price that would make it a deal</span></label>
     <label class="f">Notes for the collector<span class="hint">Anything that decides a match, e.g. which models count</span><textarea id="e_notes" rows="3"></textarea></label>
     <div class="actions">
       <button type="button" class="btn danger" id="e_delete" hidden>Delete search</button>
@@ -675,6 +769,7 @@ body.sheet-open{overflow:hidden}
 </div>
 
 <div class="scrim" id="scrim" hidden></div>
+<dialog class="cmpdlg" id="cmpDlg" aria-labelledby="cmpTitle"><div class="cmpbox"><div class="cmphead"><h2 id="cmpTitle">Side by side</h2><button type="button" class="btn" data-cmpclose="1">Close</button></div><div class="cmpwrap" id="cmpBody"></div><p class="note">Green marks the lowest total cost, the furthest under fair and the closest. Total cost counts shipping, estimated when the ad doesn't show it.</p></div></dialog>
 <div class="toast" id="toast" hidden></div>
 
 <script>
@@ -701,7 +796,7 @@ const RULES = {
 let RULES_DOC = null;
 let FAIR = null;  // v2.9: fair-prices.json, the fair-price list the table searches are priced from (read only)
 const TABS = ["listings","searches","sites","checks","how"];
-const PAGE_VERSION = "2.11";
+const PAGE_VERSION = "2.12";
 let ARCH = null, archState = "loading";
 const EMPTY = document.getElementById("empty").outerHTML;
 const $ = id => document.getElementById(id);
@@ -1231,11 +1326,12 @@ function lastRunFor(id){ return runs.find(r=>r.searchId===id) || null; }
 function isAll(){ return selected==="all"; }
 function segHtml(withAll){
   const sel=withAll ? selected : current()?.id;
-  const pill=(id,name,deals,total,paused)=>`<button type="button" data-id="${esc(id)}" aria-pressed="${id===sel}" class="${paused?"paused":""}"${paused?' title="This search is off"':""}>${deals?'<span class="dot" title="Has checked deals"></span>':""}${esc(name)}${paused?'<span class="offtag">off</span>':""}<span class="count">${total}</span></button>`;
-  const per=searches.map(s=>({s, deals:openOf(s).filter(l=>score(l,s).isDeal).length, total:listings.filter(l=>{ if(l.searchId!==s.id || l.gone) return false; const sc=score(l,s); return probablyGone(l,s,sc)==null && !outsideHidden(l,sc); }).length}));
+  const pill=(id,name,deals,total,paused,nw)=>`<button type="button" data-id="${esc(id)}" aria-pressed="${id===sel}" class="${paused?"paused":""}"${paused?' title="This search is off"':""}>${deals?'<span class="dot" title="Has checked deals"></span>':""}${esc(name)}${paused?'<span class="offtag">off</span>':""}<span class="count">${total}</span>${withAll&&nw?`<span class="newc" title="New since your last visit">${nw} new</span>`:""}</button>`;
+  const per=searches.map(s=>{ const live=listings.filter(l=>{ if(l.searchId!==s.id || l.gone) return false; const sc=score(l,s); return probablyGone(l,s,sc)==null && !outsideHidden(l,sc); });
+    return {s, deals:openOf(s).filter(l=>score(l,s).isDeal).length, total:live.length, nw:live.filter(l=>isNew(l) && l.status!=="passed").length}; });
   const act=per.filter(x=>x.s.active!==false);
-  const all=(withAll && searches.length>1) ? pill("all","All searches", act.reduce((n,x)=>n+x.deals,0), act.reduce((n,x)=>n+x.total,0), false) : "";
-  return all + per.map(x=>pill(x.s.id, x.s.name||"Untitled", x.deals, x.total, x.s.active===false)).join("");
+  const all=(withAll && searches.length>1) ? pill("all","All searches", act.reduce((n,x)=>n+x.deals,0), act.reduce((n,x)=>n+x.total,0), false, act.reduce((n,x)=>n+x.nw,0)) : "";
+  return all + per.map(x=>pill(x.s.id, x.s.name||"Untitled", x.deals, x.total, x.s.active===false, x.nw)).join("");
 }
 function wireSeg(el){ el.querySelectorAll("button[data-id]").forEach(b=>b.onclick=()=>{ selected=b.dataset.id; try{localStorage.setItem("ds.sel",selected)}catch(e){} openPanel=null; render(); }); }
 function shortRun(note){ const t=String(note||"").replace(/^rules v[\d.]+:\s*/,""); const m=t.match(/^[^(;.]*/); return (m?m[0]:t).trim().replace(/[,:]$/,""); }
@@ -1308,6 +1404,9 @@ function applyRulesDoc(doc){
   ["dealPctDefault","exceptionalPct","exceptionalPrivatePct","priceFreshHours","connectedHours","recheckCheckDays","probablyGoneDays","compGapPct"].forEach(k=>{ const v=num(n[k]); if(v!=null) RULES[k]=v; });
   if(Array.isArray(n.defaultMustHave) && n.defaultMustHave.length) RULES.defaultMustHave = n.defaultMustHave.map(String);
   if(Array.isArray(n.brandedWords) && n.brandedWords.length){ try{ BRANDED = brandedRe(n.brandedWords); RULES.brandedWords = n.brandedWords.map(String); }catch(e){} }
+  // v2.12 price rating bands (rules.json rating); the labels can be renamed there.
+  const rt = RULES_DOC?.rating;
+  RATING = (rt && typeof rt==="object") ? {closePts:num(rt.closePts)??RATING_FALLBACK.closePts, fairPct:num(rt.fairPct)??RATING_FALLBACK.fairPct, highPct:num(rt.highPct)??RATING_FALLBACK.highPct, labels:{...RATING_FALLBACK.labels, ...(rt.labels&&typeof rt.labels==="object"?rt.labels:{})}} : RATING_FALLBACK;
   const k = RULES_DOC?.kinds;
   KINDS = (k && typeof k==="object" && Object.values(k).every(v=>v && typeof v==="object")) ? k : KINDS_FALLBACK;
   // v2.7 schedule: time zone, when a search day starts, the frequency choices and each collector's run times.
@@ -1342,13 +1441,37 @@ function fairHtml(s){
   const rows=fairRows(s), thr=num(s.dealPct)??RULES.dealPctDefault, id=esc(s.id);
   if(!rows.length) return `<div class="srfair"><span class="away">This search is priced from your fair-price list, but the list has no rows for it${FAIR?"":" (the list hasn't loaded)"}. Its listings stay unpriced until it does.</span></div>`;
   const prices=rows.map(r=>num(r.fair_used_with_bindings_usd)).filter(v=>v!=null), lo=Math.min(...prices), hi=Math.max(...prices);
-  const body=rows.map(r=>{ const f=num(r.fair_used_with_bindings_usd);
-    return `<tr><td><strong>${esc(r.ski||r.model||"")}</strong></td><td>${esc(r.version||"")}</td><td>${esc(r.model_years||"")}</td><td>${esc(String(r.match_lengths_cm||"").replace(/\s*[;,]\s*/g,", "))}</td><td class="amt">${f!=null?money(f):"none"}</td><td class="amt">${f!=null?money(Math.floor(f*(1-thr/100))):""}</td></tr>`; }).join("");
+  const mc=marketCheck(s), gap=num(RULES.compGapPct)??20;
+  let flagged=0;
+  const body=rows.map(r=>{ const f=num(r.fair_used_with_bindings_usd), x=mc.get(String(r.id||""))||{ask:[], gone:[]};
+    const med=median(x.ask), off=(f && med!=null && x.ask.length>=2) ? (med-f)/f : null, flag=off!=null && Math.abs(off)*100>gap; if(flag) flagged++;
+    const askTxt=x.ask.length ? `${x.ask.length} · median ${money(med)}${x.ask.length>1?` · ${money(Math.min(...x.ask))} to ${money(Math.max(...x.ask))}`:""}${flag?`<br><span class="away">asks run ${Math.round(Math.abs(off)*100)}% ${off>0?"over":"under"} your fair price</span>`:""}` : `<span class="muted">none</span>`;
+    const days=median(x.gone);
+    const goneTxt=x.gone.length ? `${x.gone.length}${days!=null?` · about ${Math.max(1,Math.round(days))} day${Math.round(days)===1?"":"s"} listed`:""}` : `<span class="muted">none</span>`;
+    return `<tr><td><strong>${esc(r.ski||r.model||"")}</strong></td><td>${esc(r.version||"")}</td><td>${esc(r.model_years||"")}</td><td>${esc(String(r.match_lengths_cm||"").replace(/\s*[;,]\s*/g,", "))}</td><td class="amt">${f!=null?money(f):"none"}</td><td class="amt">${f!=null?money(Math.floor(f*(1-thr/100))):""}</td><td>${askTxt}</td><td>${goneTxt}</td></tr>`; }).join("");
   return `<details class="srfair" data-fair="${id}"${fairOpen.has(s.id)?" open":""}>
-    <summary>Fair prices <span>· ${rows.length} version${rows.length===1?"":"s"} of ${fairModels(s).length} model${fairModels(s).length===1?"":"s"}${prices.length?` · ${lo===hi?money(lo):`${money(lo)} to ${money(hi)}`}`:""}</span></summary>
-    <div class="fwrap"><table class="fair"><thead><tr><th>Ski</th><th>Version</th><th>Model years</th><th>Lengths (cm)</th><th>Fair used</th><th>Deal at or under</th></tr></thead><tbody>${body}</tbody></table></div>
+    <summary>Fair prices <span>· ${rows.length} version${rows.length===1?"":"s"} of ${fairModels(s).length} model${fairModels(s).length===1?"":"s"}${prices.length?` · ${lo===hi?money(lo):`${money(lo)} to ${money(hi)}`}`:""}${flagged?` · ${flagged} where asks differ`:""}</span></summary>
+    <div class="fwrap"><table class="fair"><thead><tr><th>Ski</th><th>Version</th><th>Model years</th><th>Lengths (cm)</th><th>Fair used</th><th>Deal at or under</th><th>Asking now</th><th>Gone</th></tr></thead><tbody>${body}</tbody></table></div>
     <p class="note">Used with bindings. A deal is ${thr}% or more under the fair price, shipping counted. Only these models, versions and lengths belong in this search; anything else it finds goes to Outside search. Prices come from your list${FAIR?.source?` (${esc(FAIR.source)})`:""}: send an updated one in the build chat to change them.</p>
+    <p class="note">Market check, last ${MC_DAYS} days of this search's listings: Asking now is how many are up for each version and their asking prices before shipping; Gone is how many sold or came down and about how long they were listed. A version flags when the median ask is more than ${gap}% from your fair price with two or more asking. Ads that don't say the year count under the older version.</p>
   </details>`;
+}
+// Market check (v2.12): per fair-price row, the asks of this search's listings seen in the last MC_DAYS days, and how
+// long the ones that went away had been listed. Read from the listings already collected; nothing new is fetched.
+const MC_DAYS = 60;
+function median(a){ const v=(a||[]).filter(x=>x!=null).slice().sort((x,y)=>x-y); if(!v.length) return null; const m=Math.floor(v.length/2); return v.length%2?v[m]:(v[m-1]+v[m])/2; }
+function marketCheck(s){
+  const out=new Map(), cut=Date.now()-MC_DAYS*DAY;
+  listings.forEach(l=>{
+    if(l.searchId!==s.id || !l.refRow || l.refRow==="none" || isBid(l)) return;
+    const seen=Date.parse(l.lastSeen||l.lastChecked||l.foundAt||""); if(isNaN(seen) || seen<cut) return;
+    const sc=score(l,s), pg=probablyGone(l,s,sc), x=out.get(l.refRow)||{ask:[], gone:[]};
+    if(l.gone || pg!=null){ const end=Date.parse(l.goneAt||l.lastSeen||""), start=Date.parse(listedAt(l)||""); if(!isNaN(end) && !isNaN(start) && end>=start) x.gone.push((end-start)/DAY); else x.gone.push(null); }
+    else if(num(l.price)!=null) x.ask.push(num(l.price));
+    out.set(l.refRow, x);
+  });
+  out.forEach(x=>{ x.goneN=x.gone.length; });
+  return out;
 }
 // The line under a search while its Run now request is waiting on the cloud collector, or "".
 function runNowText(s, now){
@@ -1446,6 +1569,95 @@ function renderChecks(){
       <p class="note">Listings for ${esc(s.name)} that aren't gone or probably gone, by where they stand in the checks.</p></div>`;
 }
 
+/* ---------- v2.12: price rating, new since your last visit, days listed and price history, contact tracker ----------
+   Rating (after CarGurus): one label from a listing's cost (price plus real or estimated shipping) against its fair
+   or market price. The top band is the search's own deal line, so a label never disagrees with the deal rule; a
+   "Deal price" listing is a checked deal only once its checks pass. Bands live in rules.json `rating`. */
+const RATING_FALLBACK = {closePts:10, fairPct:10, highPct:30, labels:{deal:"Deal price", close:"Close", fair:"Fair", high:"High", over:"Overpriced", none:"No rating"}};
+let RATING = RATING_FALLBACK;
+const RATES = ["deal","close","fair","high","over","none"];
+const RATE_CLS = {deal:"deal", close:"near", fair:"over", high:"hi", over:"bad", none:"over"};
+function rateLabel(k){ return (RATING.labels||{})[k] || RATING_FALLBACK.labels[k] || k; }
+function thrOf(s){ return (num(s?.dealPct) ?? RULES.dealPctDefault)/100; }
+function rateOf(l, s, sc){
+  if(sc.pct==null || isBid(l)) return "none";
+  const p=sc.pct, thr=thrOf(s);
+  if(p>=thr) return "deal";
+  if(p>=thr-RATING.closePts/100) return "close";
+  if(p>-RATING.fairPct/100) return "fair";
+  if(p>-RATING.highPct/100) return "high";
+  return "over";
+}
+// The asking price at or under which a listing crosses the deal line, its shipping (real or estimated) counted.
+function dealAt(l, s, sc){
+  const price=num(l.price); if(!sc.ref || price==null || isBid(l)) return null;
+  const ship=sc.cost!=null ? sc.cost-price : 0;
+  let x=Math.floor(sc.ref*(1-thrOf(s))-ship);
+  if(sc.ceiling!=null) x=Math.min(x, Math.floor(sc.ceiling-ship));
+  return x>0 ? x : null;
+}
+function pctText(p, s){ const r=Math.round(p*100); return r>0?`${r}% under`:r<0?`${-r}% over`:(s?.pricing==="per-item"?"at fair price":"at market"); }
+function bandText(s){
+  const t=Math.round(thrOf(s)*100), c=Math.max(0, t-RATING.closePts), f=RATING.fairPct, h=RATING.highPct;
+  return `${rateLabel("deal")} ${t}% or more under · ${rateLabel("close")} ${c?`${c}% to `:"up to "}${t}% under · ${rateLabel("fair")} ${f}% over to ${c}% under · ${rateLabel("high")} ${f}% to ${h}% over · ${rateLabel("over")} more than ${h}% over`;
+}
+// The math behind a rating, shown when the label is tapped (hover notes don't work on a phone).
+function whyText(l, s, sc){
+  const price=num(l.price), ship=(sc.cost!=null && price!=null) ? sc.cost-price : 0, m=MK.get(s.id)||marketFor(s), at=dealAt(l,s,sc), k=rateOf(l,s,sc);
+  const basis = s.pricing==="per-item" ? `Fair used ${money(sc.ref)}${l.refBasis?` (${l.refBasis})`:""}` : `Market ${money(sc.ref)}${m.basis?` (${m.basis})`:""}`;
+  const cost = ship ? ` + ${money(ship)} shipping${sc.shipEst?" (estimate)":""} = ${money(sc.cost)}` : "";
+  const line = `Your deal line is ${Math.round(thrOf(s)*100)}% under${at?`: ${money(at)} or less asking${ship?" with that shipping":""}`:""}${sc.ceiling!=null?`, and under your ${money(sc.ceiling)} ceiling`:""}.`;
+  const alt = sc.alt!=null ? ` If it is the newer version, fair is ${money(sc.alt)}.` : "";
+  const chk = (k==="deal" && !sc.isDeal) ? " It counts as a checked deal once the ad, photos and seller pass the checks." : "";
+  return `${basis}. Asking ${money(price)}${cost}: ${pctText(sc.pct,s)}. ${line}${alt}${chk} Bands: ${bandText(s)}.`;
+}
+
+// New since your last visit, kept in this browser: a visit starts after 30 minutes away, and listings found after the
+// last visit's final activity carry a "new" tag until you mark them seen or the next visit starts.
+const SEEN_GAP_MS = 30*60000;
+let seenAt = null;
+function startVisit(){
+  try{
+    const now=Date.now(), last=Number(localStorage.getItem("ds.active")||0), base=Number(localStorage.getItem("ds.seen")||0);
+    seenAt = !last ? now : (now-last>SEEN_GAP_MS ? last : (base||last));
+    localStorage.setItem("ds.seen", String(seenAt)); localStorage.setItem("ds.active", String(now));
+  }catch(e){ seenAt=null; }
+}
+startVisit();
+function stillHere(){ try{ localStorage.setItem("ds.active", String(Date.now())); }catch(e){} }
+setInterval(()=>{ if(document.visibilityState==="visible") stillHere(); }, 60000);
+document.addEventListener("visibilitychange",()=>{ if(document.visibilityState!=="visible"){ stillHere(); return; } const before=seenAt; startVisit(); if(seenAt!==before) render(); });
+function isNew(l){ if(seenAt==null || l.pastedOnly) return false; const t=Date.parse(l.foundAt||""); return !isNaN(t) && t>seenAt; }
+function markAllSeen(){ seenAt=Date.now(); try{ localStorage.setItem("ds.seen", String(seenAt)); }catch(e){} render(); }
+
+// Days listed: the ad's own listed date (postedAt, recorded by the collectors since v2.12) or, without one, when
+// Deal Scout found it. Price history: priceHistory holds each earlier price with when it was replaced.
+function listedAt(l){ return l.postedAt || l.foundAt || null; }
+function spanText(iso){ const t=new Date(iso||"").getTime(); if(isNaN(t)) return ""; const d=(Date.now()-t)/DAY; if(d<1) return "today"; if(d<2) return "1 day"; if(d<14) return `${Math.floor(d)} days`; if(d<60) return `${Math.floor(d/7)} weeks`; return `${Math.floor(d/30)} months`; }
+function listedText(l){ if(l.postedAt){ const t=spanText(l.postedAt); return t==="today"?"listed today":`listed ${t} ago`; } return l.foundAt?`found ${ago(l.foundAt)}`:""; }
+function freshListed(l){ return !!l.postedAt && hoursSince(l.postedAt)<=24; }
+function priceSeq(l){
+  const seq=[]; let start=listedAt(l);
+  const push=(price,to)=>{ if(price==null) return; const last=seq[seq.length-1]; if(last && last.price===price){ last.to=to; return; } seq.push({price, from:start, to}); };
+  (l.priceHistory||[]).forEach(x=>{ if(!x || typeof x!=="object") return; push(num(x.price), x.at||null); if(x.at) start=x.at; });
+  push(num(l.price), null);
+  return seq;
+}
+function priceStats(l){ const q=priceSeq(l), cuts=q.filter((x,i)=>i>0 && x.price<q[i-1].price).length, ps=q.map(x=>x.price); return {seq:q, cuts, low:ps.length?Math.min(...ps):null, changes:Math.max(0,q.length-1)}; }
+
+// Contact tracker: Contacted sets a follow-up two days out; Replied, No reply, Bought and Dead record how it went.
+// Bought and Dead save the listing as passed (with the outcome), so collectors stop refreshing it as they do for Pass.
+const FOLLOW_DAYS = 2;
+function localDay(ms){ const d=new Date(ms); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; }
+function markOf(l){ return (l && l.mark && typeof l.mark==="object") ? l.mark : {}; }
+function followDue(l){ const m=markOf(l); return l.status==="contacted" && !m.reply && !!m.followUp && String(m.followUp)<=localDay(Date.now()); }
+const OUTCOME = {bought:"Bought", dead:"Dead"};
+// Photos: the search card's image (cardPhoto, refreshed whenever the card is seen) first, then the ad's own photos;
+// a picture that fails to load falls back to the next one, then to "No photo".
+function photosOf(l){ return [...new Set([l.cardPhoto, ...(Array.isArray(l.photoUrls)?l.photoUrls:[])].filter(u=>u && /^https:\/\//.test(String(u))).map(String))]; }
+function photoOf(l){ return photosOf(l)[0] || ""; }
+const IMG_ERR = `if(this.dataset.alt){this.src=this.dataset.alt;this.removeAttribute('data-alt')}else{this.parentNode.classList.add('noimg');this.remove()}`;
+
 /* ---------- Listings (the home page since v2.2) ----------
    Scope = one search, or "all" active searches. Filters (F) are kept per scope on this device (ds.f.<scope>) and in the
    page address (#listings?...), so a filtered view can be bookmarked. Within a filter, picked values are OR; across
@@ -1457,7 +1669,7 @@ const TIER={deal:0, checking:1, concern:2, none:3, branded:4, failed:5};
 const STATUSES=[["new","New"],["watching","Watching"],["contacted","Contacted"],["passed","Passed"],["outside","Outside search"],["gone","Gone"]];
 const SLABEL=Object.fromEntries(STATUSES);
 const OPEN_ST=["new","watching","contacted"];
-const SORTS=[["deal","Best deal"],["price","Lowest price"],["drop","Biggest price drop"],["new","Newest found"],["listed","Listed longest"],["near","Closest"],["year","Newest year"],["miles","Lowest miles"]];
+const SORTS=[["deal","Best deal"],["price","Lowest price"],["drop","Biggest price drop"],["new","Newest listed"],["listed","Listed longest"],["near","Closest"],["year","Newest year"],["miles","Lowest miles"]];
 const RADII=[25,50,100,250,500,1000];
 let searchesLoaded=false, F=null, Ffor=null, bootParams=null, openPanel=null, panelKey="", fieldOn={year:false, miles:false}, lastRows=[];
 
@@ -1470,7 +1682,7 @@ function stOf(l, pg, sc){ return (l.gone || pg!=null) ? "gone" : (sc && outsideH
 function homeZip(){ const s=isAll()?scopeSearches()[0]:current(); return s?.zip||""; }
 function effZip(){ return F.zip || homeZip(); }
 
-function defaultF(){ return {q:"", deal:[], pmin:null, pmax:null, ymin:null, ymax:null, mmax:null, dist:"any", zip:"", site:[], status:[...OPEN_ST], drop:false, sort:"deal", sp:{}, get:[]}; }
+function defaultF(){ return {q:"", deal:[], rate:[], pmin:null, pmax:null, ymin:null, ymax:null, mmax:null, dist:"any", zip:"", site:[], status:[...OPEN_ST], drop:false, fresh:false, follow:false, sort:"deal", sp:{}, get:[]}; }
 // Spec filters (v2.6): F.sp[key] is a list of picked values ("~" = not stated) or a range {min, max, nounk}.
 // In the page address a list is xl.<key>=a,b and a range xr.<key>=min-max, with "!" at the end to leave out unknowns.
 const GETS=[["near","Pickup near you"],["ships","Ships to you"],["far","Far, no shipping shown"]];
@@ -1493,9 +1705,9 @@ function setSpRange(k, r){ if(r.min==null && r.max==null && !r.nounk) delete F.s
 function sanitizeF(f){
   const list=(v,ok)=>(Array.isArray(v)?v:String(v||"").split(",")).map(x=>String(x).trim()).filter(x=>x && (!ok || ok.includes(x)));
   const d=defaultF();
-  return {q:String(f.q||"").slice(0,80), deal:list(f.deal,Object.keys(TIER)), pmin:num(f.pmin), pmax:num(f.pmax), ymin:num(f.ymin), ymax:num(f.ymax), mmax:num(f.mmax),
+  return {q:String(f.q||"").slice(0,80), deal:list(f.deal,Object.keys(TIER)), rate:list(f.rate,RATES), pmin:num(f.pmin), pmax:num(f.pmax), ymin:num(f.ymin), ymax:num(f.ymax), mmax:num(f.mmax),
     dist:/^(any|near|\d{1,5})$/.test(String(f.dist))?String(f.dist):"any", zip:/^\d{5}$/.test(String(f.zip||""))?String(f.zip):"",
-    site:list(f.site), status:f.status==null?d.status:(f.status==="any"?[]:list(f.status,STATUSES.map(x=>x[0]))), drop:f.drop===true||f.drop==="1",
+    site:list(f.site), status:f.status==null?d.status:(f.status==="any"?[]:list(f.status,STATUSES.map(x=>x[0]))), drop:f.drop===true||f.drop==="1", fresh:f.fresh===true||f.fresh==="1", follow:f.follow===true||f.follow==="1",
     sort:SORTS.some(x=>x[0]===f.sort)?f.sort:"deal", sp:sanitizeSp(f), get:list(f.get,GETS.map(x=>x[0]))};
 }
 function loadF(){
@@ -1512,12 +1724,15 @@ function writeHash(){
   if(selected) p.set("s",selected);
   if(F.q) p.set("q",F.q);
   if(F.deal.length) p.set("deal",F.deal.join(","));
+  if(F.rate.length) p.set("rate",F.rate.join(","));
   ["pmin","pmax","ymin","ymax","mmax"].forEach(k=>{ if(F[k]!=null) p.set(k,String(F[k])); });
   if(F.dist!=="any") p.set("dist",F.dist);
   if(F.zip) p.set("zip",F.zip);
   if(F.site.length) p.set("site",F.site.join(","));
   if(F.status.join(",")!==d.status.join(",")) p.set("status",F.status.length?F.status.join(","):"any");
   if(F.drop) p.set("drop","1");
+  if(F.fresh) p.set("fresh","1");
+  if(F.follow) p.set("follow","1");
   if(F.sort!=="deal") p.set("sort",F.sort);
   if(F.get.length) p.set("get",F.get.join(","));
   Object.entries(F.sp).forEach(([k,v])=>{ if(Array.isArray(v)) p.set("xl."+k, v.join(",")); else p.set("xr."+k, `${v.min??""}-${v.max??""}${v.nounk?"!":""}`); });
@@ -1534,21 +1749,25 @@ function readHash(){
 
 function scopeRows(){
   const ids=new Set(scopeSearches().map(s=>s.id)), zip=effZip(), origin=zipCoords(zip);
-  return listings.filter(l=>ids.has(l.searchId)).map(l=>{
-    const s=searchOf(l), sc=score(l,s), pg=probablyGone(l,s,sc);
-    let d=milesBetween(origin,coordsFor(l));
-    if(d==null && zip===s.zip && typeof l.distanceMi==="number") d=l.distanceMi;
-    // Getting it (v2.6): pickup inside the search's radius, ships to you, or far with no shipping shown.
-    const get=(sc.radius==null || !s.zip) ? null : sc.inRadius ? "near" : (l.ships===true || num(l.shipCost)!=null) ? "ships" : "far";
-    return {l, s, sc, d, ds:dstate(sc), st:stOf(l,pg,sc), pg, bid:isBid(l), drop:dropOf(l), kd:kindOf(s), get};
-  });
+  return listings.filter(l=>ids.has(l.searchId)).map(l=>rowFor(l, zip, origin));
+}
+function rowFor(l, zip, origin){
+  const s=searchOf(l), sc=score(l,s), pg=probablyGone(l,s,sc);
+  let d=milesBetween(origin,coordsFor(l));
+  if(d==null && zip===s.zip && typeof l.distanceMi==="number") d=l.distanceMi;
+  // Getting it (v2.6): pickup inside the search's radius, ships to you, or far with no shipping shown.
+  const get=(sc.radius==null || !s.zip) ? null : sc.inRadius ? "near" : (l.ships===true || num(l.shipCost)!=null) ? "ships" : "far";
+  return {l, s, sc, d, ds:dstate(sc), st:stOf(l,pg,sc), pg, bid:isBid(l), drop:dropOf(l), kd:kindOf(s), get, rate:rateOf(l,s,sc), nw:isNew(l), fdue:followDue(l)};
 }
 // A range typed backwards ("2015 to 2009") is read the right way round.
 function ordered(a,b){ return (a!=null && b!=null && a>b) ? [b,a] : [a,b]; }
 function passes(r, skip){
   const l=r.l, p=num(l.price);
-  if(skip!=="q" && F.q && !`${l.title} ${l.location} ${l.seller} ${l.year||""}`.toLowerCase().includes(F.q.toLowerCase())) return false;
+  if(skip!=="q" && F.q && !`${l.title} ${l.location} ${l.seller} ${l.year||""} ${markOf(l).note||""}`.toLowerCase().includes(F.q.toLowerCase())) return false;
   if(skip!=="deal" && F.deal.length && !F.deal.includes(r.ds)) return false;
+  if(skip!=="rate" && F.rate.length && !F.rate.includes(r.rate)) return false;
+  if(skip!=="fresh" && F.fresh && !r.nw) return false;
+  if(skip!=="follow" && F.follow && !r.fdue) return false;
   if(skip!=="price" && (F.pmin!=null || F.pmax!=null)){ const [lo,hi]=ordered(F.pmin,F.pmax); if(p==null || (lo!=null && p<lo) || (hi!=null && p>hi)) return false; }
   if(skip!=="year" && fieldOn.year && (F.ymin!=null || F.ymax!=null)){ const [lo,hi]=ordered(F.ymin,F.ymax), y=num(l.year); if(y==null || (lo!=null && y<lo) || (hi!=null && y>hi)) return false; }
   if(skip!=="miles" && fieldOn.miles && F.mmax!=null){ const m=num(l.miles); if(m==null || m>F.mmax) return false; }
@@ -1575,8 +1794,8 @@ const SORTFN={
   deal:(a,b)=>tierOf(a)-tierOf(b) || farOf(a)-farOf(b) || pctOf(b)-pctOf(a),
   price:(a,b)=>(a.bid?1:0)-(b.bid?1:0) || (num(a.l.price)??1e12)-(num(b.l.price)??1e12),
   drop:(a,b)=>b.drop-a.drop || pctOf(b)-pctOf(a),
-  new:(a,b)=>String(b.l.foundAt||"").localeCompare(String(a.l.foundAt||"")),
-  listed:(a,b)=>String(a.l.foundAt||"9").localeCompare(String(b.l.foundAt||"9")),
+  new:(a,b)=>(Date.parse(listedAt(b.l)||"")||0)-(Date.parse(listedAt(a.l)||"")||0),
+  listed:(a,b)=>(Date.parse(listedAt(a.l)||"")||9e15)-(Date.parse(listedAt(b.l)||"")||9e15),
   near:(a,b)=>(a.d??1e9)-(b.d??1e9),
   year:(a,b)=>(num(b.l.year)??0)-(num(a.l.year)??0),
   miles:(a,b)=>(num(a.l.miles)??1e12)-(num(b.l.miles)??1e12)
@@ -1622,6 +1841,7 @@ function buildPanel(rows){
   $("fpanel").innerHTML=`
     <div class="fp-head"><span>Filters</span><button type="button" class="btn" data-act="close">Done</button></div>
     <div class="fgroup"><h3>Deal state</h3>${optList("deal",DSTATE,new Map(),F.deal)}</div>
+    <div class="fgroup"><h3>Price rating</h3>${optList("rate",RATES.map(k=>[k,rateLabel(k)]),new Map(),F.rate)}<p class="note">${all?"Each search rates against its own deal line.":esc(bandText(s))+"."} Tap a listing's rating for its math.</p></div>
     <div class="fgroup"><h3>Price</h3><div class="range"><input class="field num" inputmode="numeric" data-n="pmin" aria-label="Lowest price" placeholder="${pr?fm(pr[0]):"Min"}"><span>to</span><input class="field num" inputmode="numeric" data-n="pmax" aria-label="Highest price" placeholder="${pr?fm(pr[1]):"Max"}"></div>${limNote(s?.maxPrice?`ceiling ${fm(s.maxPrice)}`:"")}</div>
     ${kindGroups(kd, rows, limNote, s, ()=>fieldOn.year?`<div class="fgroup"><h3>Year</h3><div class="range"><input class="field num" inputmode="numeric" maxlength="4" data-n="ymin" aria-label="Oldest year" placeholder="${yr?yr[0]:"From"}"><span>to</span><input class="field num" inputmode="numeric" maxlength="4" data-n="ymax" aria-label="Newest year" placeholder="${yr?yr[1]:"To"}"></div>${limNote(s?yearSpan(s):"")}</div>`:"",
       ()=>fieldOn.miles?`<div class="fgroup"><h3>Miles</h3><div class="range"><span>Up to</span><input class="field num" inputmode="numeric" data-n="mmax" aria-label="Most miles" placeholder="${mi?Math.round(mi[1]).toLocaleString("en-US"):"Any"}" style="grid-column:2/4"></div>${limNote(s?.maxMiles?`up to ${miles(s.maxMiles)}`:"")}</div>`:"")}
@@ -1630,7 +1850,7 @@ function buildPanel(rows){
       <label class="zipl">of ZIP <input class="field zip num" data-z="zip" inputmode="numeric" maxlength="5" autocomplete="postal-code" aria-label="ZIP code to measure from" placeholder="${esc(homeZip()||"ZIP")}"></label></div>
     <div class="fgroup"><h3>Site</h3>${optList("site",siteIds.map(id=>[id,site(id).name]),new Map(),F.site)}</div>
     <div class="fgroup"><h3>Status</h3>${optList("status",STATUSES,new Map(),F.status)}</div>
-    <div class="fgroup"><h3>Price changes</h3><label class="opt"><input type="checkbox" data-b="drop"${F.drop?" checked":""}><span>Price dropped</span><span class="c" data-c="drop:1">0</span></label></div>
+    <div class="fgroup"><h3>Show only</h3>${[["fresh","New since your last visit"],["drop","Price dropped"],["follow","Follow-up due"]].map(([k,t])=>`<label class="opt"><input type="checkbox" data-b="${k}"${F[k]?" checked":""}><span>${t}</span><span class="c" data-c="${k}:1">0</span></label>`).join("")}</div>
     <div class="fp-foot"><button type="button" class="btn" data-act="clear">Clear all</button><button type="button" class="btn primary" data-act="close" id="fshow">Show listings</button></div>`;
 }
 // The kind's own groups in its filters order; year and miles sit where the kind lists them (vehicles: both).
@@ -1649,7 +1869,7 @@ function syncPanel(){
   p.querySelectorAll("input[data-n]").forEach(i=>{ if(i===act) return; const v=F[i.dataset.n]; i.value=v==null?"":(i.dataset.n.startsWith("y")?String(v):Number(v).toLocaleString("en-US")); });
   const ds=p.querySelector("select[data-s=dist]"); if(ds){ if(![...ds.options].some(o=>o.value===F.dist)) F.dist="any"; ds.value=F.dist; }
   const z=p.querySelector("input[data-z]"); if(z && z!==act){ z.value=F.zip; z.removeAttribute("aria-invalid"); }
-  const b=p.querySelector("input[data-b=drop]"); if(b) b.checked=F.drop;
+  p.querySelectorAll("input[data-b]").forEach(i=>{ i.checked=!!F[i.dataset.b]; });
 }
 function updateCounts(rows){
   const p=$("fpanel");
@@ -1658,6 +1878,9 @@ function updateCounts(rows){
   set("site", tally(rows,"site",r=>r.l.source));
   set("status", tally(rows,"status",r=>r.st));
   set("drop", tally(rows,"drop",r=>r.drop?"1":"0"));
+  set("rate", tally(rows,"rate",r=>r.rate));
+  set("fresh", tally(rows,"fresh",r=>r.nw?"1":"0"));
+  set("follow", tally(rows,"follow",r=>r.fdue?"1":"0"));
   set("get", tally(rows,"get",r=>r.get||""));
   const kd=scopeKind();
   specDefs(kd).filter(d=>(kd.filters||[]).includes(d.key)).forEach(d=>{
@@ -1673,6 +1896,7 @@ function chipList(){
   const [pl,ph]=ordered(F.pmin,F.pmax), [yl,yh]=ordered(F.ymin,F.ymax);
   if(F.q) c.push([`"${F.q}"`, ()=>{ F.q=""; $("q").value=""; }, "q"]);
   if(F.deal.length) c.push([F.deal.map(v=>DLABEL[v]).join(", "), ()=>{ F.deal=[]; }, "deal"]);
+  if(F.rate.length) c.push([`Rated ${F.rate.map(rateLabel).join(", ")}`, ()=>{ F.rate=[]; }, "rate"]);
   if(pl!=null || ph!=null) c.push([pl!=null&&ph!=null?`${fm(pl)} to ${fm(ph)}`:pl!=null?`${fm(pl)} and up`:`Up to ${fm(ph)}`, ()=>{ F.pmin=F.pmax=null; }, "price"]);
   if(fieldOn.year && (yl!=null || yh!=null)) c.push([yl!=null&&yh!=null?(yl===yh?`${yl}`:`${yl} to ${yh}`):yl!=null?`${yl} or newer`:`${yh} or older`, ()=>{ F.ymin=F.ymax=null; }, "year"]);
   if(fieldOn.miles && F.mmax!=null) c.push([`Up to ${Math.round(F.mmax).toLocaleString("en-US")} mi`, ()=>{ F.mmax=null; }, "miles"]);
@@ -1680,6 +1904,8 @@ function chipList(){
   if(F.site.length) c.push([F.site.length<=2?F.site.map(id=>site(id).name).join(", "):`${F.site.length} sites`, ()=>{ F.site=[]; }, "site"]);
   if(F.status.join(",")!==d.status.join(",")) c.push([F.status.length?F.status.map(v=>SLABEL[v]).join(", "):"Any status", ()=>{ F.status=[...OPEN_ST]; }, "status"]);
   if(F.drop) c.push(["Price dropped", ()=>{ F.drop=false; }, "drop"]);
+  if(F.fresh) c.push(["New since your last visit", ()=>{ F.fresh=false; }, "fresh"]);
+  if(F.follow) c.push(["Follow-up due", ()=>{ F.follow=false; }, "follow"]);
   if(F.get.length) c.push([F.get.map(g=>GLABEL[g]).join(", "), ()=>{ F.get=[]; }, "get"]);
   const kd=scopeKind();
   Object.entries(F.sp).forEach(([k,v])=>{ const d=specDef(kd,k); if(!d) return; let label;
@@ -1689,12 +1915,24 @@ function chipList(){
   return c;
 }
 let CHIPS=[];
-function renderChips(n){
-  CHIPS=chipList();
+function renderChips(n, rows){
+  CHIPS=chipList(); rows=rows||lastRows;
   const openOnly=F.status.join(",")===OPEN_ST.join(",");
+  // v2.12: new since your last visit and follow-ups due, each a one-tap filter; reply rate while looking at Contacted.
+  const nNew=rows.filter(r=>r.nw && passes(r,"fresh")).length, nDue=rows.filter(r=>r.fdue && passes(r,"follow")).length;
+  const ex=[];
+  if(nNew && !F.fresh) ex.push(`<button type="button" class="linkbtn" data-only="fresh">${nNew} new since your last visit</button>`);
+  if(nNew || F.fresh) ex.push(`<button type="button" class="linkbtn" data-seen="1">Mark all seen</button>`);
+  if(nDue && !F.follow) ex.push(`<button type="button" class="linkbtn due" data-only="follow">${nDue} follow-up${nDue===1?"":"s"} due</button>`);
+  if(F.status.length===1 && F.status[0]==="contacted"){
+    const ct=rows.filter(r=>markOf(r.l).contactedAt), rep=ct.filter(r=>markOf(r.l).reply==="replied" || markOf(r.l).outcome==="bought").length;
+    if(ct.length) ex.push(`<span class="note">Sellers replied to ${rep} of ${ct.length} you contacted</span>`);
+  }
   $("chips").innerHTML=`<span>${n.toLocaleString("en-US")} ${openOnly?"open ":""}listing${n===1?"":"s"}</span>`
     + CHIPS.map(([label],i)=>`<button type="button" class="chip" data-chip="${i}" aria-label="Remove filter: ${esc(label)}">${esc(label)}</button>`).join("")
-    + (CHIPS.length>1?`<button type="button" class="linkbtn" data-chip="all">Clear all</button>`:"");
+    + (CHIPS.length>1?`<button type="button" class="linkbtn" data-chip="all">Clear all</button>`:"")
+    + (ex.length?`<span class="extras">${ex.join("")}</span>`:"");
+  $("vtog").querySelectorAll("button[data-view]").forEach(b=>b.setAttribute("aria-pressed", String(b.dataset.view===VIEW)));
   $("fopen").textContent=CHIPS.length?`Filters (${CHIPS.length})`:"Filters";
   const fs=$("fshow"); if(fs) fs.textContent=`Show ${n.toLocaleString("en-US")} listing${n===1?"":"s"}`;
 }
@@ -1702,7 +1940,7 @@ function clearFilters(){ const sort=F.sort; F=defaultF(); F.sort=sort; $("q").va
 
 /* --- checked-deal strip: the Brief's deal cards, now at the top of the list; it follows every filter except Deal state --- */
 function dealCard(r){
-  const {l,s,sc}=r, u=(l.photoUrls||[])[0];
+  const {l,s,sc}=r, u=photoOf(l);
   const dist=sc.homeDist==null?"":`${Math.round(sc.homeDist).toLocaleString("en-US")} mi`;
   const where=[isAll()?s.name:"", site(l.source).name, l.location, sc.inRadius&&sc.homeDist!=null?"near you":"", dist].filter(Boolean).join(" · ");
   return `<a class="dcard${u&&/^https:\/\//.test(u)?"":" noimg"}" href="${esc(l.url||"#")}" target="_blank" rel="noopener" title="${esc(l.check?.summary?"Checked: "+l.check.summary:"")}">
@@ -1729,13 +1967,75 @@ function renderStrip(rows){
 }
 
 /* --- one listing row --- */
-function rowHtml({l,s,sc,d,ds,st,pg,bid}){
-  const off=l.gone || pg!=null;
-  let pill="";
-  if(bid) pill=`<span class="pill over" title="An auction's current bid, not a final price">auction bid</span>`;
-  else if(sc.pct!=null){ const p=Math.round(sc.pct*100), cls=sc.isDeal?"deal":(sc.pct>0?"near":"over"); pill=`<span class="pill ${cls}">${p>0?`${p}% under`:p<0?`${-p}% over`:"at market"}</span>`; }
-  else if(isTable(s)) pill=l.refRow==="none"?"":`<span class="pill over" title="The ad doesn't name a model on your fair-price list, so it has no fair price yet">not priced</span>`;
-  else if(s.pricing==="per-item") pill=`<span class="pill over">fair price pending</span>`;
+const whyOpen=new Set(), histOpen=new Set(), noteOpen=new Set(), noteDraft=new Map(), tgtOpen=new Set(), tgtDraft=new Map();
+// Compare side by side (v2.12): up to 4 listings, kept for this browser tab.
+const CMP_MAX=4;
+let CMP=(()=>{ try{ const v=JSON.parse(sessionStorage.getItem("ds.cmp")||"[]"); return Array.isArray(v)?v.map(String).slice(0,CMP_MAX):[]; }catch(e){ return []; } })();
+function saveCmp(){ try{ sessionStorage.setItem("ds.cmp", JSON.stringify(CMP)); }catch(e){} }
+let VIEW=(()=>{ try{ return localStorage.getItem("ds.view")==="gallery"?"gallery":"list"; }catch(e){ return "list"; } })();
+// The price column: rating label (tap for the math), how far under or over, and the deal-at price.
+function priceBits(r){
+  const {l,s,sc,pg,bid}=r;
+  if(l.gone || pg!=null) return {pill:"", sub:""};
+  if(bid) return {pill:`<span class="pill over" title="An auction's current bid, not a final price">auction bid</span>`, sub:""};
+  if(sc.pct!=null){
+    const k=r.rate, at=k!=="deal"?dealAt(l,s,sc):null;
+    return {pill:`<button type="button" class="pill rate ${RATE_CLS[k]}" data-why="${esc(l.id)}" aria-expanded="${whyOpen.has(l.id)}" aria-label="${esc(rateLabel(k))}: show how it's priced">${esc(rateLabel(k))}</button>`,
+      sub:`<span class="pct">${esc(pctText(sc.pct,s))}</span>${at?`<span class="dat">deal at ${money(at)}</span>`:""}`};
+  }
+  if(isTable(s)) return {pill:l.refRow==="none"?"":`<span class="pill over" title="The ad doesn't name a model on your fair-price list, so it has no fair price yet">not priced</span>`, sub:""};
+  if(s.pricing==="per-item") return {pill:`<span class="pill over">fair price pending</span>`, sub:""};
+  return {pill:"", sub:""};
+}
+function thumbHtml(l, cls){
+  const [u, alt]=photosOf(l);
+  return `<a class="${cls}${u?"":" noimg"}" href="${esc(l.url||"#")}" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true">${u?`<img src="${esc(u)}"${alt?` data-alt="${esc(alt)}"`:""} alt="" loading="lazy" referrerpolicy="no-referrer" onerror="${IMG_ERR}">`:""}</a>`;
+}
+function actsHtml(l){
+  const m=markOf(l), outc=l.status==="passed" ? OUTCOME[m.outcome] : null, inCmp=CMP.includes(l.id);
+  return `<div class="acts" role="group" aria-label="Mark this listing">${[["watching","Watch","Watching"],["contacted","Contacted","Contacted"],["passed","Pass",outc||"Passed"]].map(([v,t,on])=>`<button type="button" class="act${v==="passed"?" pass":""}" data-id="${esc(l.id)}" data-v="${v}" aria-pressed="${l.status===v}"${canWrite?"":" disabled"}>${l.status===v?on:t}</button>`).join("")}<button type="button" class="act cmp" data-cmp="${esc(l.id)}" aria-pressed="${inCmp}"${!inCmp && CMP.length>=CMP_MAX?" disabled":""}>${inCmp?"Comparing":"Compare"}</button></div>`;
+}
+// Watch line (v2.12): since when, and an optional target price; the PC run's email says when the price drops,
+// reaches the target or the ad goes away.
+function watchHtml(l){
+  const m=markOf(l), id=esc(l.id), t=num(m.target), p=num(l.price), bits=[];
+  if(m.at) bits.push(`watching since ${esc(monD(m.at))}`);
+  if(t!=null) bits.push(p!=null && p<=t ? `<strong class="flag">at or under your ${money(t)} target</strong>` : `tell me at ${money(t)}`);
+  const draft=tgtDraft.has(l.id) ? tgtDraft.get(l.id) : (t!=null ? String(t) : "");
+  const ui=tgtOpen.has(l.id)
+    ? `<span class="tnote tgt"><input class="field num" data-tgt="${id}" inputmode="numeric" maxlength="8" value="${esc(draft)}" placeholder="Tell me at $ (optional)" aria-label="Target price for this listing"><button type="button" class="tb" data-trk="savetgt" data-id="${id}">Save</button></span>`
+    : (canWrite ? `<button type="button" class="tb" data-trk="tgt" data-id="${id}" title="Deal Scout emails you when a watched listing's price drops, reaches your target or the ad goes away">${t!=null?"Change target":"Set a target price"}</button>` : "");
+  return `<span class="track">${bits.length?`<span class="tl">${bits.join(" · ")}</span>`:""}${ui}</span>`;
+}
+// Contact tracker line on a contacted listing (and on one closed as Bought or Dead).
+function trackHtml(l){
+  if(l.status==="watching") return watchHtml(l);
+  const m=markOf(l), id=esc(l.id), closed=l.status==="passed" && OUTCOME[m.outcome];
+  if(l.status!=="contacted" && !closed) return "";
+  const bits=[];
+  if(m.contactedAt) bits.push(`contacted ${esc(monD(m.contactedAt))}`);
+  if(closed) bits.push(esc(OUTCOME[m.outcome].toLowerCase()));
+  else if(m.reply==="replied") bits.push("seller replied");
+  else if(m.reply==="noreply") bits.push("no reply");
+  else if(m.followUp) bits.push(followDue(l)?`<strong class="due">follow up due</strong>`:`follow up ${esc(monD(m.followUp))}`);
+  const btn=(v,t,on)=>`<button type="button" class="tb" data-trk="${v}" data-id="${id}"${on!=null?` aria-pressed="${!!on}"`:""}${canWrite?"":" disabled"}>${t}</button>`;
+  const btns=(l.status==="contacted" && canWrite) ? btn("replied","Replied",m.reply==="replied")+btn("noreply","No reply",m.reply==="noreply")+btn("bought","Bought")+btn("dead","Dead") : "";
+  const draft=noteDraft.has(l.id) ? noteDraft.get(l.id) : (m.note||"");
+  const noteUi=noteOpen.has(l.id)
+    ? `<span class="tnote"><input class="field" data-note="${id}" maxlength="300" value="${esc(draft)}" placeholder="What you asked, offered or heard" aria-label="Note on this listing"><button type="button" class="tb" data-trk="savenote" data-id="${id}">Save</button></span>`
+    : `${m.note?`<span class="tn">“${esc(m.note)}”</span>`:""}${canWrite?btn("note",m.note?"Edit note":"Add note"):""}`;
+  return `<span class="track">${bits.length?`<span class="tl">${bits.join(" · ")}</span>`:""}${btns}${noteUi}</span>`;
+}
+function histHtml(l){
+  const ps=priceStats(l); if(!ps.changes) return {btn:"", body:""};
+  const open=histOpen.has(l.id);
+  const btn=`<button type="button" class="linkbtn hbtn" data-hist="${esc(l.id)}" aria-expanded="${open}">${ps.cuts?`${ps.cuts} cut${ps.cuts===1?"":"s"}, lowest ${money(ps.low)}`:"price history"}</button>`;
+  const body=open?`<span class="hist">${ps.seq.map((x,i)=>`${money(x.price)}${x.from?` from ${esc(monD(x.from))}`:""}${i===ps.seq.length-1?" (now)":""}`).join(" → ")}</span>`:"";
+  return {btn, body};
+}
+function rowHtml(r){
+  const {l,s,sc,d,ds,st,pg}=r;
+  const off=l.gone || pg!=null, pb=priceBits(r);
   // Outside the search's own limits (v2.5): says which limit, in place of the old "over your ceiling" note.
   const outTxt=!off && sc.outside.length ? outsideText(l,s,sc) : "";
   const outPill=outTxt?`<span class="pill over" title="${esc(outTxt)}">outside search</span>`:"";
@@ -1756,8 +2056,9 @@ function rowHtml({l,s,sc,d,ds,st,pg,bid}){
   const prev=(l.priceHistory||[]).filter(h=>num(h.price)!=null && num(h.price)!==num(l.price)).slice(-1)[0]||null;
   const wasHtml=prev?`<span class="was">${money(prev.price)}</span>`:"";
   const change=prev?(num(prev.price)>num(l.price)?`<span class="cut">Price cut ${money(prev.price)} → ${money(l.price)}${l.priceChangedAt?" · spotted "+esc(ago(l.priceChangedAt)):""}</span>`:`<span class="up">Price up ${money(prev.price)} → ${money(l.price)}${l.priceChangedAt?" · spotted "+esc(ago(l.priceChangedAt)):""}</span>`):"";
-  const seenAt=[l.lastChecked,l.lastSeen].filter(Boolean).sort().pop();
-  const freshTxt=l.gone?"":pg!=null?`<span class="away">not seen in ${pg} days</span>`:l.verified===false?`<span class="away">price not confirmed on the ad yet</span>`:seenAt?`<span>price checked ${esc(ago(seenAt))}</span>`:"";
+  const hist=histHtml(l);
+  const checkedAt=[l.lastChecked,l.lastSeen].filter(Boolean).sort().pop();
+  const freshTxt=l.gone?"":pg!=null?`<span class="away">not seen in ${pg} days</span>`:l.verified===false?`<span class="away">price not confirmed on the ad yet</span>`:checkedAt?`<span>price checked ${esc(ago(checkedAt))}</span>`:"";
   const ref=l.refPrice?`<span>fair used ${money(l.refPrice)}${l.refBasis?` (${esc(l.refBasis)})`:""}</span>`:"";
   const ship=num(l.shipCost)?`<span>+ ${money(l.shipCost)} shipping</span>`:sc.shipEst?`<span title="The ad shows no shipping price, so it's priced with the ${money(sc.shipEst)} estimate until it does">+ ${money(sc.shipEst)} shipping (estimate)</span>`:(l.ships===true?`<span>ships</span>`:"");
   // v2.6 specs the title doesn't already say: underfoot (≈ when read off the model name) and the binding type.
@@ -1765,12 +2066,32 @@ function rowHtml({l,s,sc,d,ds,st,pg,bid}){
   const specTxt=!specDefs(kd).length?"":(sp.waistMm!=null?`<span title="${sp.waistFrom==="model name"?"Read off the model name; the collector confirms it from the ad or the maker's spec":sp.waistFrom==="spec"?"The maker's published width for this model":"From the ad"}">${sp.waistFrom==="model name"?"≈":""}${esc(sp.waistMm)} mm underfoot</span>`:"")
     + (sp.bindingType&&bt?`<span>${esc(optLabel(bt,sp.bindingType))} bindings</span>`:sp.bindings==="none"?`<span>flat, no bindings</span>`:"");
   const lead=off?"":ds==="deal"?'<span class="flag">Deal · </span>':ds==="concern"?'<span class="away">Has concerns · </span>':ds==="checking"?`<span class="away">${sc.yearLead?"Year being checked":"Being checked"} · </span>`:ds==="failed"?'<span style="color:var(--bad);font-weight:600">Likely not legit · </span>':outTxt?'<span class="away">Outside search · </span>':"";
-  const acts=`<div class="acts" role="group" aria-label="Mark this listing">${[["watching","Watch","Watching"],["contacted","Contacted","Contacted"],["passed","Pass","Passed"]].map(([v,t,on])=>`<button type="button" class="act${v==="passed"?" pass":""}" data-id="${esc(l.id)}" data-v="${v}" aria-pressed="${l.status===v}"${canWrite?"":" disabled"}>${l.status===v?on:t}</button>`).join("")}</div>`;
+  const freshPill=(!off && freshListed(l))?`<span class="pill ok" title="The ad says it was listed in the last 24 hours">listed today</span>`:"";
+  const why=(whyOpen.has(l.id) && !off && sc.pct!=null)?`<span class="why">${esc(whyText(l,s,sc))}</span>`:"";
   return `<article class="row${(st==="passed"||st==="outside"||off)?" passed":""}">
-    <div class="price"><span class="amt">${money(l.price)}</span>${wasHtml}${off?"":pill}</div>
-    <div class="title">${lead}${l.url?`<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(titleWithYear(l))}</a>`:esc(titleWithYear(l))}</div>
-    ${acts}
-    <div class="meta">${photos}${unv}${outPill}${yearPill}${compPill}${tb}${ckLabel}${isAll()?`<span>${esc(s.name)}</span>`:""}<span>${esc(site(l.source).name)}</span>${l.miles?`<span class="num">${miles(l.miles)}</span>`:""}<span>${esc(l.location||"")}</span>${distTxt}${specTxt}${ship}<span>${esc(l.seller||"")}${l.sellerType?` (${esc(l.sellerType)})`:""}</span>${ref}${change}<span>found ${esc(ago(l.foundAt))}</span>${freshTxt}${outNote}${yearNote}${radiusNote}${lnote}${ckNote}</div>
+    ${thumbHtml(l,"thumb")}
+    <div class="price"><span class="amt">${money(l.price)}</span>${wasHtml}${pb.pill}${pb.sub}</div>
+    <div class="title">${r.nw?'<span class="newtag">New</span>':""}${lead}${l.url?`<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(titleWithYear(l))}</a>`:esc(titleWithYear(l))}</div>
+    ${actsHtml(l)}
+    <div class="meta">${photos}${freshPill}${unv}${outPill}${yearPill}${compPill}${tb}${ckLabel}${isAll()?`<span>${esc(s.name)}</span>`:""}<span>${esc(site(l.source).name)}</span>${l.miles?`<span class="num">${miles(l.miles)}</span>`:""}<span>${esc(l.location||"")}</span>${distTxt}${specTxt}${ship}<span>${esc(l.seller||"")}${l.sellerType?` (${esc(l.sellerType)})`:""}</span>${ref}${change}${hist.btn}<span>${esc(listedText(l))}</span>${freshTxt}${why}${hist.body}${outNote}${yearNote}${radiusNote}${trackHtml(l)}${lnote}${ckNote}</div>
+  </article>`;
+}
+// Gallery view (v2.12): one card per listing, photo first.
+function cardHtml(r){
+  const {l,s,sc,d,st,pg}=r, off=l.gone||pg!=null, pb=priceBits(r);
+  const where=[site(l.source).name, l.location, d!=null?`${Math.round(d).toLocaleString("en-US")} mi away`:""].filter(Boolean).join(" · ");
+  const sp=specsOf(l), bt=specDef(kindOf(s),"bindingType");
+  const spec=[sp.waistMm!=null?`${sp.waistMm} mm underfoot`:"", sp.bindingType&&bt?`${optLabel(bt,sp.bindingType)} bindings`:"", l.miles?miles(l.miles):""].filter(Boolean).join(" · ");
+  const ck=l.check, ckl=!ck?"":ck.status==="passed"?'<span class="pill ok">checked ✓</span>':ck.status==="failed"?'<span class="pill bad">failed check</span>':ck.status==="caution"?'<span class="pill unv">caution</span>':'<span class="pill over">check pending</span>';
+  const ds=r.ds, lead=off?"":ds==="deal"?'<span class="flag">Deal · </span>':ds==="checking"?'<span class="away">Being checked · </span>':"";
+  return `<article class="gcard${(st==="passed"||st==="outside"||off)?" passed":""}">
+    ${thumbHtml(l,"gimg")}
+    <div class="gbody">
+      <div class="gtop"><span class="amt">${money(l.price)}</span>${pb.pill}${pb.sub}</div>
+      <div class="title">${r.nw?'<span class="newtag">New</span>':""}${lead}${l.url?`<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(titleWithYear(l))}</a>`:esc(titleWithYear(l))}</div>
+      <div class="meta">${isAll()?`<span>${esc(s.name)}</span>`:""}<span>${esc(where)}</span>${spec?`<span>${esc(spec)}</span>`:""}<span>${esc(listedText(l))}</span>${(!off&&freshListed(l))?'<span class="pill ok">listed today</span>':""}${ckl}${l.gone?'<span class="pill over">gone</span>':pg!=null?'<span class="pill over">probably gone</span>':""}${(whyOpen.has(l.id)&&!off&&sc.pct!=null)?`<span class="why">${esc(whyText(l,s,sc))}</span>`:""}${trackHtml(l)}</div>
+      ${actsHtml(l)}
+    </div>
   </article>`;
 }
 
@@ -1779,16 +2100,20 @@ function renderResults(){
   const rows=lastRows=scopeRows();
   const sink=r=>r.st==="gone"?2:r.st==="outside"?1:0;
   const shown=rows.filter(r=>passes(r,null)).sort((a,b)=>sink(a)-sink(b) || SORTFN[F.sort](a,b));
-  renderChips(shown.length);
+  renderChips(shown.length, rows);
   updateCounts(rows);
   renderStrip(rows);
+  renderCmpBar();
   const list=$("list");
+  list.classList.toggle("gallery", VIEW==="gallery");
+  const act=document.activeElement, keep=act && act.dataset ? (act.dataset.note!=null ? ["note", act.dataset.note] : act.dataset.tgt!=null ? ["tgt", act.dataset.tgt] : null) : null, caret=keep ? act.selectionStart : null;
   if(!shown.length){
     const any=rows.length>0;
     list.innerHTML=`<div class="empty"><strong>${any?"Nothing matches these filters.":"No listings collected yet."}</strong><br>${any?`<button type="button" class="linkbtn" data-chip="all">Clear all filters</button>`:"The collector adds listings here after its next run."}</div>`;
     return;
   }
-  list.innerHTML=shown.slice(0,400).map(rowHtml).join("") + (shown.length>400?`<div class="note">Showing the first 400 of ${shown.length.toLocaleString("en-US")}. Narrow the filters to see the rest.</div>`:"");
+  list.innerHTML=shown.slice(0,400).map(VIEW==="gallery"?cardHtml:rowHtml).join("") + (shown.length>400?`<div class="note">Showing the first 400 of ${shown.length.toLocaleString("en-US")}. Narrow the filters to see the rest.</div>`:"");
+  if(keep){ const i=list.querySelector(`input[data-${keep[0]}="${CSS.escape(keep[1])}"]`); if(i){ i.focus({preventScroll:true}); try{ i.setSelectionRange(caret,caret); }catch(e){} } }
 }
 
 /* --- the whole tab --- */
@@ -1804,10 +2129,22 @@ function renderSummary(s){
   el.hidden=false;
   el.innerHTML=`<div class="block-head"><div><span class="section-label">${esc(s.category||"Search")}${isOn(s)?"":" · off"}</span><h2 class="block-title">${esc(s.name)}</h2></div>${canWrite?`<button class="btn" id="editSearch" type="button">Edit search</button>`:""}</div>
     <div class="cols">
-      <div class="col"><dl class="terms"><dt>Keywords</dt><dd>${esc(s.keywords)}${s.exclude?`<span class="muted"> · not ${esc(s.exclude)}</span>`:""}</dd><dt>Deal rule</dt><dd>${rule}</dd><dt>Ceiling</dt><dd>${s.maxPrice?money(s.maxPrice):"none"}</dd>${kindRow}${yearsRow}</dl></div>
-      <div class="col"><dl class="terms"><dt>Area</dt><dd>${s.zip?`within ${esc(s.radiusMi??"any")} mi of ${esc(s.zip)} counts as near you${s.shipOutside?`; farther only if it ships, priced with shipping${shipTxt}`:""}${kd.nearFirst?"; pickup listings rank first":""}`:"nationwide"}</dd><dt>Sites</dt><dd>${(s.sources||[]).map(id=>esc(site(id).name)).join(", ")||"picked on the first run"}</dd><dt>Schedule</dt><dd>${esc(schedText(s))}</dd><dt>Last run</dt><dd>${run?`${esc(ago(run.at))}: ${esc(run.note||"")}`:"not yet"}</dd></dl></div>
+      <div class="col"><dl class="terms"><dt>Keywords</dt><dd>${esc(s.keywords)}${s.exclude?`<span class="muted"> · not ${esc(s.exclude)}</span>`:""}</dd><dt>Deal rule</dt><dd>${rule}</dd><dt>Ceiling</dt><dd>${s.maxPrice?money(s.maxPrice):"none"}</dd>${kindRow}${yearsRow}<dt>Emails</dt><dd>${esc(emailText(s))}</dd></dl></div>
+      <div class="col"><dl class="terms"><dt>Area</dt><dd>${s.zip?`within ${esc(s.radiusMi??"any")} mi of ${esc(s.zip)} counts as near you${s.shipOutside?`; farther only if it ships, priced with shipping${shipTxt}`:""}${kd.nearFirst?"; pickup listings rank first":""}`:"nationwide"}${fbAreaText(s)}</dd><dt>Sites</dt><dd>${(s.sources||[]).map(id=>esc(site(id).name)).join(", ")||"picked on the first run"}</dd><dt>Schedule</dt><dd>${esc(schedText(s))}</dd><dt>Last run</dt><dd>${run?`${esc(ago(run.at))}: ${esc(run.note||"")}`:"not yet"}</dd></dl></div>
     </div>`;
   const b=$("editSearch"); if(b) b.onclick=()=>openEditor(s);
+}
+// The search's emails (v2.12): deals or a digest, news on watched listings, and the Sunday worth-an-offer list.
+function emailText(s){
+  const a=s.alerts||"deals", base=a==="off"?"none":a==="digest"?"a daily digest of everything new":"checked deals as found";
+  return `${base}${a!=="off"?", plus news on listings you watch":""}${s.offerEmail?"; a worth-an-offer list on Sundays":""}`;
+}
+// Facebook is searched around named centers with its own radius in km (fbCenters, fbRadiusKm).
+function fbAreaText(s){
+  if(!Array.isArray(s.fbCenters) || !s.fbCenters.length) return "";
+  const km=num(s.fbRadiusKm); if(km==null) return "";
+  const mi=Math.round(km/1.609), r=num(s.radiusMi), off=r!=null && Math.abs(mi-r)>2;
+  return `; Facebook searches ${mi.toLocaleString("en-US")} mi around ${esc(s.fbCenters.join(", "))}${off?` <span class="away">(not your ${r.toLocaleString("en-US")} mi: save the search to match)</span>`:""}`;
 }
 function renderSubline(){
   const el=$("subline"), s=current();
@@ -1869,7 +2206,7 @@ $("fpanel").addEventListener("change",e=>{
   if(t.matches("input[data-f]")){ const k=t.dataset.f, cur=fList(k); setFList(k, t.checked?[...new Set([...cur,t.value])]:cur.filter(v=>v!==t.value)); changed(); }
   else if(t.matches("input[data-spu]")){ const k=t.dataset.spu, r={...spRange(k)}; r.nounk=!t.checked; setSpRange(k,r); changed(); }
   else if(t.matches("select[data-s=dist]")){ F.dist=t.value; changed(); }
-  else if(t.matches("input[data-b=drop]")){ F.drop=t.checked; changed(); }
+  else if(t.matches("input[data-b]")){ F[t.dataset.b]=t.checked; changed(); }
 });
 $("fpanel").addEventListener("input",e=>{
   const t=e.target;
@@ -1901,14 +2238,128 @@ document.addEventListener("click",e=>{
 });
 $("subline").addEventListener("click",e=>{ const on=e.target.closest("[data-turnon]"); if(on){ setSearchOn(on.dataset.turnon, true, on); return; } const b=e.target.closest("[data-panel]"); if(!b) return; openPanel=openPanel===b.dataset.panel?null:b.dataset.panel; renderListings(); });
 $("tNew").onclick=()=>{ openPanel=openPanel==="new"?null:"new"; renderListings(); if(openPanel==="new"){ if(!quickPicked) quickKind=guessKind($("quickText").value); renderQuickKind(); $("quickText").focus(); } };
-$("list").addEventListener("click",async e=>{
-  const b=e.target.closest("button.act"); if(!b || !db || !canWrite) return;
+// Save a mark (status and the tracker fields) to status.json; the row changes at once and goes back if the save fails.
+async function saveMark(l, patch, msg){
+  if(!db || !canWrite) return false;
+  const before={status:l.status, mark:l.mark};
+  const m={...markOf(l)};
+  Object.entries(patch).forEach(([k,v])=>{ if(v==null || v==="") delete m[k]; else m[k]=v; });
+  l.status=patch.status||l.status||"new"; l.mark=l.status==="new" ? null : {...m, status:l.status};
+  renderResults();
+  try{ await db.collection("listings").doc(l.id).update(patch); if(msg) toast(msg, 4000); return true; }
+  catch(err){ l.status=before.status; l.mark=before.mark; renderResults(); toast(err && err.code==="not_found" ? "Mark the listing first (Watch or Contacted)." : "Couldn't save that change. Try again."); return false; }
+}
+function statusPatch(v, pressed){
+  if(pressed) return [{status:"new"}, "Mark cleared"];
+  if(v==="contacted"){ const fu=localDay(Date.now()+FOLLOW_DAYS*DAY); return [{status:"contacted", contactedAt:new Date().toISOString(), followUp:fu, reply:null, outcome:null}, `Marked contacted. Follow up ${monD(fu)} if the seller hasn't replied.`]; }
+  if(v==="passed") return [{status:"passed", outcome:null}, "Passed. Hidden from the open list."];
+  if(v==="watching") return [{status:"watching"}, "Watching. Set a target price on the row for word when it gets there."];
+  return [{status:v}, `Marked ${v}`];
+}
+function trackAct(l, v, btn){
+  const m=markOf(l), pressed=btn && btn.getAttribute("aria-pressed")==="true";
+  if(v==="replied" || v==="noreply") return saveMark(l, {reply:pressed?null:v}, pressed?"Reply cleared":v==="replied"?"Seller replied":"No reply yet");
+  if(v==="bought" || v==="dead") return saveMark(l, {status:"passed", outcome:v}, v==="bought"?"Marked bought. Closed out of the open list.":"Marked dead. Closed out of the open list.");
+  if(v==="note"){ noteOpen.add(l.id); noteDraft.set(l.id, m.note||""); renderResults(); const i=$("list").querySelector(`input[data-note="${CSS.escape(l.id)}"]`); if(i){ i.focus(); i.setSelectionRange(i.value.length, i.value.length); } return; }
+  if(v==="tgt"){ tgtOpen.add(l.id); tgtDraft.set(l.id, m.target!=null?String(m.target):""); renderResults(); const i=$("list").querySelector(`input[data-tgt="${CSS.escape(l.id)}"]`); if(i){ i.focus(); i.select(); } return; }
+  if(v==="savetgt"){ const raw=String(tgtDraft.has(l.id)?tgtDraft.get(l.id):"").replace(/[^\d.]/g,""), t=raw===""?null:Math.round(num(raw)); tgtOpen.delete(l.id); tgtDraft.delete(l.id);
+    if(t===(num(m.target)??null)){ renderResults(); return; }
+    return saveMark(l, {target:t}, t!=null?`Target saved: you'll hear when it's ${money(t)} or less.`:"Target removed"); }
+  if(v==="savenote"){ const t=String(noteDraft.has(l.id)?noteDraft.get(l.id):(m.note||"")).trim().slice(0,300); noteOpen.delete(l.id); noteDraft.delete(l.id);
+    if(t===(m.note||"")){ renderResults(); return; }
+    return saveMark(l, {note:t||null}, t?"Note saved":"Note removed"); }
+}
+$("list").addEventListener("click",e=>{
+  const w=e.target.closest("[data-why]"); if(w){ const id=w.dataset.why; whyOpen.has(id)?whyOpen.delete(id):whyOpen.add(id); renderResults(); return; }
+  const h=e.target.closest("[data-hist]"); if(h){ const id=h.dataset.hist; histOpen.has(id)?histOpen.delete(id):histOpen.add(id); renderResults(); return; }
+  const c=e.target.closest("[data-cmp]"); if(c){ const id=c.dataset.cmp; CMP=CMP.includes(id)?CMP.filter(x=>x!==id):[...CMP,id].slice(0,CMP_MAX); saveCmp(); renderResults(); return; }
+  const t=e.target.closest("[data-trk]"); if(t){ const l=listings.find(x=>x.id===t.dataset.id); if(l && canWrite) trackAct(l, t.dataset.trk, t); return; }
+  const b=e.target.closest("button.act[data-v]"); if(!b || !db || !canWrite) return;
   const l=listings.find(x=>x.id===b.dataset.id); if(!l) return;
-  const before=l.status||"new", next=b.getAttribute("aria-pressed")==="true"?"new":b.dataset.v;
-  l.status=next; renderResults();
-  try{ await db.collection("listings").doc(l.id).update({status:next}); toast(next==="new"?"Mark cleared":next==="passed"?"Passed. Hidden from the open list.":`Marked ${next}`); }
-  catch(err){ l.status=before; renderResults(); toast("Couldn't save that change. Try again."); }
+  const pressed=b.getAttribute("aria-pressed")==="true", [patch, msg]=statusPatch(b.dataset.v, pressed);
+  // Watch asks for an optional target price on the row (v2.12).
+  if(b.dataset.v==="watching" && !pressed && num(markOf(l).target)==null){ tgtOpen.add(l.id); tgtDraft.set(l.id,""); }
+  saveMark(l, patch, msg);
 });
+$("list").addEventListener("input",e=>{ const i=e.target.closest("input[data-note]"); if(i) noteDraft.set(i.dataset.note, i.value); const t=e.target.closest("input[data-tgt]"); if(t) tgtDraft.set(t.dataset.tgt, t.value); });
+$("list").addEventListener("keydown",e=>{
+  const i=e.target.closest("input[data-note],input[data-tgt]"); if(!i) return;
+  const isT=i.dataset.tgt!=null, id=isT?i.dataset.tgt:i.dataset.note, l=listings.find(x=>x.id===id); if(!l) return;
+  if(e.key==="Enter"){ e.preventDefault(); trackAct(l, isT?"savetgt":"savenote"); }
+  else if(e.key==="Escape"){ e.stopPropagation(); (isT?tgtOpen:noteOpen).delete(l.id); (isT?tgtDraft:noteDraft).delete(l.id); renderResults(); }
+});
+$("chips").addEventListener("click",e=>{
+  const o=e.target.closest("[data-only]"); if(o){ F[o.dataset.only]=true; syncPanel(); changed(); return; }
+  if(e.target.closest("[data-seen]")){ F.fresh=false; markAllSeen(); toast("Marked all seen. New listings from the next run get the tag."); }
+});
+$("vtog").addEventListener("click",e=>{ const b=e.target.closest("button[data-view]"); if(!b || b.dataset.view===VIEW) return; VIEW=b.dataset.view; try{ localStorage.setItem("ds.view", VIEW); }catch(x){} renderResults(); });
+
+/* --- compare (v2.12): 2 to 4 listings side by side, picked with Compare on each row --- */
+function cmpRows(){
+  const zip=effZip(), origin=zipCoords(zip);
+  return CMP.map(id=>listings.find(l=>l.id===id)).filter(l=>l && searchOf(l)).map(l=>rowFor(l, zip, origin));
+}
+function renderCmpBar(){
+  const bar=$("cmpBar"); if(!bar) return;
+  if(listings.length){ const keep=CMP.filter(id=>listings.some(l=>l.id===id)); if(keep.length!==CMP.length){ CMP=keep; saveCmp(); } }
+  if(!CMP.length){ bar.hidden=true; return; }
+  bar.hidden=false;
+  bar.innerHTML=`<span>${CMP.length<2?"Pick one more listing to compare":`${CMP.length} picked to compare`}${CMP.length>=CMP_MAX?` (${CMP_MAX} at most)`:""}</span><span class="cmpbtns"><button type="button" class="linkbtn" data-cmpclear="1">Clear</button><button type="button" class="btn primary" data-cmpgo="1"${CMP.length<2?" disabled":""}>Compare${CMP.length>=2?` ${CMP.length}`:""}</button></span>`;
+}
+function cmpHtml(){
+  const rows=cmpRows(); if(rows.length<2) return "";
+  const best=(vals, low)=>{ const v=vals.filter(x=>x!=null); if(v.length<2) return null; const b=low?Math.min(...v):Math.max(...v); return v.filter(x=>x===b).length===v.length?null:b; };
+  const cost=rows.map(r=>r.sc.cost ?? num(r.l.price)), pct=rows.map(r=>r.sc.pct), dist=rows.map(r=>r.d!=null?Math.round(r.d):null);
+  const bc=best(cost,true), bp=best(pct,false), bd=best(dist,true);
+  const cell=(v,on)=>`<td${on?' class="best"':""}>${v}</td>`;
+  const line=(label, f)=>`<tr><th scope="row">${label}</th>${rows.map((r,i)=>f(r,i)).join("")}</tr>`;
+  const ship=r=>num(r.l.shipCost)!=null?money(r.l.shipCost):r.sc.shipEst?`${money(r.sc.shipEst)} (estimate)`:r.l.ships===true?"ships, price not shown":(r.get==="near"?"pickup":"none shown");
+  const specs=r=>{ const sp=specsOf(r.l), bt=specDef(kindOf(r.s),"bindingType"); return [sp.waistMm!=null?`${sp.waistMm} mm underfoot`:"", sp.bindingType&&bt?`${optLabel(bt,sp.bindingType)} bindings`:sp.bindings==="none"?"flat":"", r.l.miles?miles(r.l.miles):""].filter(Boolean).map(esc).join("<br>")||"not stated"; };
+  const ck=r=>{ const c=r.l.check; return !c?"not checked yet":esc(c.status==="passed"?"passed":c.status==="failed"?"failed":c.status==="caution"?"caution":"pending")+(c.summary?`<br><span class="note">${esc(c.summary)}</span>`:""); };
+  const ps=r=>{ const x=priceStats(r.l); return x.changes?`${x.cuts} cut${x.cuts===1?"":"s"}, lowest ${money(x.low)}`:"no changes"; };
+  const mark=r=>{ const m=markOf(r.l), st=r.l.status||"new"; return esc(st==="passed"&&OUTCOME[m.outcome]?OUTCOME[m.outcome]:SLABEL[st]||st)+(st==="watching"&&num(m.target)!=null?`, target ${money(m.target)}`:"")+(m.note?`<br><span class="note">“${esc(m.note)}”</span>`:""); };
+  return `<table class="cmp"><thead><tr><th scope="col"><span class="vh">Listing</span></th>${rows.map(r=>`<th scope="col">${thumbHtml(r.l,"cthumb")}<a href="${esc(r.l.url||"#")}" target="_blank" rel="noopener">${esc(titleWithYear(r.l))}</a><button type="button" class="linkbtn" data-cmprm="${esc(r.l.id)}" aria-label="Remove from compare">Remove</button></th>`).join("")}</tr></thead><tbody>
+    ${line("Asking", r=>`<td class="amt">${money(r.l.price)}</td>`)}
+    ${line("Shipping", r=>`<td>${ship(r)}</td>`)}
+    ${line("Total cost", (r,i)=>cell(cost[i]!=null?money(cost[i]):"",cost[i]!=null&&cost[i]===bc))}
+    ${line("Rating", (r,i)=>cell(r.sc.pct!=null?`${esc(rateLabel(r.rate))}<br><span class="note">${esc(pctText(r.sc.pct,r.s))}</span>`:"none",pct[i]!=null&&pct[i]===bp))}
+    ${line("Deal at", r=>{ const a=r.rate!=="deal"?dealAt(r.l,r.s,r.sc):null; return `<td>${r.rate==="deal"?"already under":a?money(a)+" or less":""}</td>`; })}
+    ${line("Fair or market", r=>`<td>${r.sc.ref?money(r.sc.ref):""}${r.l.refBasis?`<br><span class="note">${esc(r.l.refBasis)}</span>`:""}</td>`)}
+    ${line("Distance", (r,i)=>cell(dist[i]!=null?`${dist[i].toLocaleString("en-US")} mi${r.get==="near"?", pickup":""}`:"unknown",dist[i]!=null&&dist[i]===bd))}
+    ${line("Where", r=>`<td>${esc([r.l.location, site(r.l.source).name].filter(Boolean).join(" · "))}</td>`)}
+    ${line("Listed", r=>`<td>${esc(listedText(r.l))}</td>`)}
+    ${line("Price history", r=>`<td>${ps(r)}</td>`)}
+    ${line("Year", r=>`<td>${r.l.year?esc(r.l.year):r.sc.alt!=null?"unknown (priced as the older version)":"not stated"}</td>`)}
+    ${line("Specs", r=>`<td>${specs(r)}</td>`)}
+    ${line("Seller", r=>`<td>${esc(r.l.seller||"")}${r.l.sellerType?` (${esc(r.l.sellerType)})`:""}</td>`)}
+    ${line("Checks", r=>`<td>${ck(r)}</td>`)}
+    ${line("Your mark", r=>`<td>${mark(r)}</td>`)}
+  </tbody></table>`;
+}
+function openCmp(){
+  const d=$("cmpDlg"), html=cmpHtml(); if(!html) return;
+  $("cmpBody").innerHTML=html;
+  if(!d.open){ try{ d.showModal(); }catch(e){ d.setAttribute("open",""); } }
+  document.body.classList.add("sheet-open");
+}
+function closeCmp(){ const d=$("cmpDlg"); if(d.open){ try{ d.close(); }catch(e){ d.removeAttribute("open"); } } document.body.classList.remove("sheet-open"); }
+$("cmpBar").addEventListener("click",e=>{
+  if(e.target.closest("[data-cmpgo]")) openCmp();
+  else if(e.target.closest("[data-cmpclear]")){ CMP=[]; saveCmp(); renderResults(); }
+});
+$("cmpDlg").addEventListener("click",e=>{
+  if(e.target.id==="cmpDlg" || e.target.closest("[data-cmpclose]")){ closeCmp(); return; }
+  const rm=e.target.closest("[data-cmprm]"); if(rm){ CMP=CMP.filter(x=>x!==rm.dataset.cmprm); saveCmp(); renderResults(); if(CMP.length<2) closeCmp(); else $("cmpBody").innerHTML=cmpHtml(); }
+});
+$("cmpDlg").addEventListener("close",()=>document.body.classList.remove("sheet-open"));
+
+/* --- home-screen install (v2.12): a web app manifest and icons; no service worker, so nothing is cached offline --- */
+let installEvt=null;
+function standalone(){ try{ return matchMedia("(display-mode: standalone)").matches || navigator.standalone===true; }catch(e){ return false; } }
+if(standalone()) $("installBlock").hidden=true;
+window.addEventListener("beforeinstallprompt", e=>{ e.preventDefault(); installEvt=e; $("installGo").hidden=false; });
+window.addEventListener("appinstalled", ()=>{ installEvt=null; $("installGo").hidden=true; toast("Installed. Open Deal Scout from its icon.", 5000); });
+$("installGo").onclick=async()=>{ if(!installEvt) return; const ev=installEvt; installEvt=null; $("installGo").hidden=true; try{ ev.prompt(); await ev.userChoice; }catch(e){} };
 
 /* ---------- How it works (meta/architecture; read only, nothing else depends on it) ---------- */
 const HW_KIND = {input:"Input", job:"Scheduled job", rules:"Rules", service:"Outside service", data:"Data store", output:"Output", page:"Page"};
@@ -2304,6 +2755,7 @@ function openEditor(s){
   $("e_minYear").value=v.minYear??""; $("e_maxYear").value=v.maxYear??""; $("e_maxMiles").value=v.maxMiles??"";
   $("e_zip").value=v.zip||""; $("e_radius").value=v.radiusMi??""; $("e_areas").value=v.areas||""; $("e_extra").value=(v.extraUrls||[]).join("\n");
   $("e_shipOutside").checked=v.shipOutside===true; $("e_autoSites").checked=v.autoSites!==false;
+  $("e_offerEmail").checked=v.offerEmail===true;
   $("e_alerts").value=v.alerts||"deals"; $("e_branded").value=String(v.allowBranded===true); $("e_active").value=String(v.active!==false); $("e_notes").value=v.notes||"";
   const ch=[...new Set([...(SCHED.choices||[1,2,3,7]), everyDays(v)])].sort((a,b)=>a-b);
   $("e_every").innerHTML=ch.map(c=>`<option value="${c}">${esc(everyText(c))}</option>`).join(""); $("e_every").value=String(everyDays(v));
@@ -2339,8 +2791,10 @@ $("editor").addEventListener("submit", async e=>{
     zip:$("e_zip").value.trim(), radiusMi:num($("e_radius").value), areas:$("e_areas").value.trim(), shipOutside:$("e_shipOutside").checked,
     extraUrls:$("e_extra").value.split(/\s+/).map(x=>x.trim()).filter(x=>/^https?:\/\//.test(x)),
     sources:[...document.querySelectorAll('#e_sources input[data-src]:checked')].map(x=>x.value), autoSites:$("e_autoSites").checked,
-    alerts:$("e_alerts").value, allowBranded:$("e_branded").value==="true", active:$("e_active").value==="true", notes:$("e_notes").value.trim(),
+    alerts:$("e_alerts").value, offerEmail:$("e_offerEmail").checked, allowBranded:$("e_branded").value==="true", active:$("e_active").value==="true", notes:$("e_notes").value.trim(),
     everyDays:Math.max(1, Math.floor(num($("e_every").value)||1)), updatedAt:new Date().toISOString() };
+  // v2.12 (Fix A): a search with Facebook centers keeps its Facebook radius (km) matched to its own radius (mi).
+  if(edSearch && Array.isArray(edSearch.fbCenters) && edSearch.fbCenters.length && body.radiusMi!=null) body.fbRadiusKm=Math.max(2, Math.round(body.radiusMi*1.609));
   // v2.7: turning a search on (or creating one) starts it at the next collector run.
   const wasOn=editingId ? isOn(searches.find(x=>x.id===editingId)) : false;
   if(body.active && !wasOn) body.activeSince=body.updatedAt;

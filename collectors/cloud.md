@@ -21,7 +21,7 @@ Deal Scout's shared rules are in `dealscout-data/rules.json`, not in these instr
 
 ## TOOLS
 
-WebFetch reads a page (one URL per call; ask it for the exact text you need: every listing's title, price, city and full URL on a results page; on an ad page the title, price, year, miles, title status, location line, posted and updated dates, "by owner" or dealer, the full description, the VIN if shown, and every full-size image URL). WebSearch finds pages. The Agent tool is for independent second looks where the rules call for one. You do not use TinyFish or any other paid service, and you never send email.
+WebFetch reads a page (one URL per call; ask it for the exact text you need: every listing's title, price, city, full URL and image URL on a results page; on an ad page the title, price, year, miles, title status, location line, posted and updated dates, "by owner" or dealer, the full description, the VIN if shown, and every full-size image URL). WebSearch finds pages. Since rules v1.14 send a results card's image URL as cardPhoto and an ad's posted date as postedAt (ISO UTC; "posted 3 days ago" is now minus 3 days) with every `ds upsert` that has them (rules.json STORING). The Agent tool is for independent second looks where the rules call for one. You do not use TinyFish or any other paid service, and you never send email.
 
 How a WebFetch result maps to site health: it returned the page and you could read listings = ok (a real "no results" page is also ok); 403, 429, "access denied", "unusual traffic", a CAPTCHA or challenge page = blocked; a page with only navigation or "loading" text = shell; a timeout or network error = timeout; listings visible but you can't pull price, title or link reliably = layout; a sign-in wall = auth.
 

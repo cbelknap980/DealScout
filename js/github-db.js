@@ -10,7 +10,8 @@
     pasted once per device and kept in this browser's localStorage. Nothing else stores it.
   - Reading: one call lists the repo's files (git tree); only files whose content changed
     since the last read are downloaded. The page re-checks every 60 seconds while visible.
-  - Writing: the page only writes the files it owns: status.json (your status per listing),
+  - Writing: the page only writes the files it owns: status.json (your status per listing, and since
+    v2.12 a note, follow-up date, reply, outcome and watch target price),
     pasted.json (links you paste) and searches.json (the search editor). Collectors write
     everything else through tools/ds.py. If a file changed underneath a write, the write is
     re-applied to the newest copy (up to 3 tries).
@@ -36,6 +37,8 @@
   var TOKEN_KEY = "ds.gh.token";
   var REPO_KEY = "ds.gh.repo";
   var POLL_MS = 60000;
+  // Fields of a status.json entry the page may write (v2.12).
+  var MARK_KEYS = ["status", "note", "followUp", "reply", "outcome", "contactedAt", "target"];
 
   function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function lsSet(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} }
@@ -175,6 +178,8 @@
         Object.keys(m).forEach(function (id) {
           var d = Object.assign({}, m[id]);
           d.status = (status[id] && status[id].status) || d.status || "new";
+          // v2.12: the rest of Cameron's mark (note, follow-up, reply, outcome, target price) rides along as `mark`.
+          d.mark = status[id] ? clone(status[id]) : null;
           seen[id] = true; out.push({ id: id, data: d });
         });
       });
@@ -185,6 +190,7 @@
         if (seen[id]) return;
         var d = Object.assign({}, pasted[id]);
         d.status = (status[id] && status[id].status) || d.status || "new";
+        d.mark = status[id] ? clone(status[id]) : null;
         d.pastedOnly = true;
         out.push({ id: id, data: d });
       });
@@ -268,11 +274,19 @@
         if (name === "searches") return writeFile("searches.json", function (m) { if (!m[id]) throw DbError("not_found"); m[id] = Object.assign({}, m[id], patch); return m; }, "Page: update search " + id);
         if (name === "listings") {
           var keys = Object.keys(patch);
-          if (keys.length === 1 && keys[0] === "status") {
+          // status.json entry per listing: status and when it was set (at), plus since v2.12 the contact tracker
+          // (contactedAt, followUp, reply, outcome, note) and a watch target price. "new" clears the whole entry;
+          // a null value removes that key.
+          if (keys.length && keys.every(function (k) { return MARK_KEYS.indexOf(k) >= 0; })) {
             return writeFile("status.json", function (m) {
-              if (patch.status === "new") delete m[id]; else m[id] = { status: patch.status, at: now() };
+              if (patch.status === "new") { delete m[id]; return m; }
+              var cur = Object.assign({}, m[id] || {});
+              if (patch.status && patch.status !== cur.status) cur.at = now();
+              keys.forEach(function (k) { if (patch[k] == null || patch[k] === "") delete cur[k]; else cur[k] = patch[k]; });
+              if (!cur.status) throw DbError("not_found", "Mark the listing first");
+              m[id] = cur;
               return m;
-            }, "Page: mark " + id + " " + patch.status);
+            }, "Page: mark " + id + " " + (patch.status || keys.join(", ")));
           }
           var pasted = fileJson("pasted.json", {});
           if (pasted[id]) return writeFile("pasted.json", function (m) { m[id] = Object.assign({}, m[id], patch); return m; }, "Page: update pasted link " + id);
