@@ -32,6 +32,11 @@ Commands (run `ds.py help` for the list):
                                    (v2.8), even one with nothing due; commit after it
   unpaste <id>                     drop a pasted link once its listing is stored
   specs [<searchId>]               fill listing specs from titles (kinds with a title parser, e.g. skis)
+  prices                           the fair-price table (v2.9): each table search's rows, deal-at prices and queries
+  prices import <csv> [--dry]      build chats only: replace the table from Cameron's CSV and re-price every listing
+  prices stamp                     re-price every listing of a table search from the table as it stands
+  match "<title>" [--year Y] [--length L] [--json] | match -   dry run: which table search and row a title lands in
+                                   (- reads one title per line); changes nothing
   commit "<message>"               push everything recorded since the last commit
 """
 import json, math, os, re, subprocess, sys, time, unicodedata
@@ -41,6 +46,7 @@ OPS = ".ds-ops.jsonl"
 HEART = "heartbeat.json"  # v2.8: each collector's last check-in, so the page shows the runs are still going
 BEAT_RESULTS = ("worked", "nothing-due", "skipped", "running")
 REPLAY = ".ds-replay"  # present only while commit is replaying; if a run dies there, the next commit starts over
+FAIR = "fair-prices.json"  # v2.9: Cameron's fair-price table, one row per model and model-year group; build chats write it
 COLLECTOR = os.environ.get("DS_COLLECTOR", "")  # "cloud" or "pc"
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -130,6 +136,10 @@ class Store:
     def heartbeat(self):
         hb = self.read(HEART, {})
         return hb if isinstance(hb, dict) else {}
+
+    def fair(self):
+        t = self.read(FAIR, {})
+        return t if isinstance(t, dict) else {}
 
     def listing_files(self):
         d = self.path("listings")
@@ -326,6 +336,10 @@ def spec_outside(l, s):
             bw = set(words_of(sp["brand"]))
             if not any(bw <= set(words_of(m)) for m in want):
                 out.append("model")
+    # v2.9: in a table search (search.priceList) the fair-price table's rows are the named models. ds.py stamps
+    # refRow "none" on a listing that fits no row (a sibling model, a rental build, a length or year not on the table).
+    if (s or {}).get("priceList") and l.get("refRow") == "none":
+        out.append("row")
     return out
 
 
@@ -466,6 +480,24 @@ def fill_specs(l, s):
     sp = dict(l.get("specs") or {})
     auto = set(l.get("specsAuto") or [])
     got = derive_ski_specs(l.get("title"), l.get("note"), cfg)
+    # v2.9, table searches: a length written without "cm" is read when it is one of the lengths the matched model
+    # is made in ("Line Blade 176"), and the model name drops that length and any model-year tag ("MY27").
+    rows = fair_rows(s)
+    if rows:
+        if "lengthCm" not in got:
+            bl = bare_length(l.get("title"), rows)
+            if bl is not None:
+                got["lengthCm"] = bl
+        if got.get("model"):
+            mdl = got["model"]
+            if got.get("lengthCm"):
+                mdl = re.sub(r"(?<![\d.])" + str(got["lengthCm"]) + r"(?![\d.])", " ", mdl)
+            mdl = re.sub(r"(?<![A-Za-z0-9])MY\s*'?\d{2,4}(?![\d.])|(?<![\d.])'?\d{2}\s*[/-]\s*'?\d{2}(?![\d.])|\bseason\b", " ", mdl, flags=re.I)
+            mdl = re.sub(r"\s+", " ", mdl).strip(" -:;/.'\"")
+            if re.search(r"[A-Za-z0-9]", mdl):
+                got["model"] = mdl
+            else:
+                got.pop("model")
     for k in list(auto):
         if k not in got:
             sp.pop(k, None)
@@ -490,6 +522,282 @@ def fill_specs(l, s):
     else:
         l.pop("specsAuto", None)
     return (json.dumps(l.get("specs"), sort_keys=True), list(l.get("specsAuto") or [])) != before
+
+
+# ---------------------------------------------------------------- fair-price table (v2.9, rules v1.11)
+# fair-prices.json holds Cameron's fair used prices: one row per model and model-year group, imported from his CSV
+# by a build chat (ds prices import) and never changed by a collector or the page. A search points at its rows with
+# priceList (the row's `list`: powder, carver, playful). For such a "table search" the rows are its named models:
+# ds.py matches every listing to a row and stamps refRow, refPrice, refBasis and refAlt on it, the same way it
+# stamps specs, so the page only reads the stamp and there is one copy of the matching.
+#   A row fits a listing when (1) one of the row's search_keywords is in the title's ski part (before "+ <binding>")
+#   or in the recorded brand and model, word for word and in order, (2) none of the row's exclude_keywords is there
+#   and it isn't a rental version, (3) the length, when known, is one of the row's match_lengths_cm and (4) the
+#   model year, when known, is inside the row's model_years. A named model that fits no row gets refRow "none" and
+#   is outside the search. With the year unknown and several rows left, the lowest fair price is used (refPrice)
+#   and the highest is kept as refAlt: a listing that would be a deal against refAlt is a lead until its year is
+#   settled, never a deal. Row fields keep the CSV's own column names.
+FAIR_ROWS = []
+REF_KEYS = ("refRow", "refPrice", "refBasis", "refAlt")
+BIND_SPLIT = re.compile(r"\s\+\s|\s+with\s+|\s+w/\s*", re.I)
+
+
+def _ints(x, lo, hi):
+    return [int(n) for n in re.findall(r"(?<![\d.])\d{2,4}(?![\d.])", str(x if x is not None else "")) if lo <= int(n) <= hi]
+
+
+def _terms(x):
+    return [k.strip() for k in str(x if x is not None else "").split(";") if k.strip()]
+
+
+def parse_fair_row(r):
+    yrs = _ints(r.get("model_years"), 1990, 2100)
+    return {"id": str(r.get("id") or ""), "list": str(r.get("list") or "").strip().lower(), "raw": r,
+            "kw": _terms(r.get("search_keywords")), "ex": _terms(r.get("exclude_keywords")),
+            "years": (min(yrs), max(yrs)) if yrs else None,
+            "lengths": set(_ints(r.get("match_lengths_cm"), 80, 230)),
+            "made": set(_ints(r.get("lengths_made_cm"), 80, 230)) | set(_ints(r.get("match_lengths_cm"), 80, 230)),
+            "fair": num(r.get("fair_used_with_bindings_usd")), "brand": fold(r.get("brand")).strip()}
+
+
+def set_fair(table):
+    global FAIR_ROWS
+    rows = (table or {}).get("rows") if isinstance(table, dict) else None
+    FAIR_ROWS = [parse_fair_row(r) for r in (rows or []) if isinstance(r, dict)]
+
+
+def fair_rows(s):
+    pl = str((s or {}).get("priceList") or "").strip().lower()
+    return [r for r in FAIR_ROWS if r["list"] == pl] if pl else []
+
+
+def _toks(x):
+    """Words, each split into its letter and digit runs: "S9i 92Ti" -> [["s", "9", "i"], ["92", "ti"]]. A plural
+    "s" on a word of five letters or more is dropped, so "Bent Chetlers" and "Blades" read as the model's name."""
+    def one(p):
+        return p[:-1] if (len(p) >= 5 and p.endswith("s") and not p.endswith("ss")) else p
+    return [[one(p) for p in re.findall(r"[a-z]+|\d+", w)] for w in re.findall(r"[a-z0-9]+", fold(x))]
+
+
+def _flat(toks):
+    return [(p, i) for i, w in enumerate(toks) for p in w]
+
+
+def phrase_at(phrase, flat):
+    """Where a phrase sits in a text, word for word and in order: a list of (start, end) positions in `flat`.
+    Words written apart in the phrase may be joined in the text ("92 ti" finds "92Ti"); a word written joined in
+    the phrase must be joined in the text ("s9i" finds "S9i" but not "S9 I 12 GW", the binding's name)."""
+    want = _flat(_toks(phrase))
+    n, out = len(want), []
+    if not n:
+        return out
+    for i in range(len(flat) - n + 1):
+        if any(flat[i + j][0] != want[j][0] for j in range(n)):
+            continue
+        ok = True
+        for j in range(1, n):
+            if want[j][1] == want[j - 1][1] and flat[i + j][1] != flat[i + j - 1][1]:
+                ok = False
+                break
+        if ok:
+            out.append((i, i + n))
+    return out
+
+
+def ski_part(title):
+    """The title up to the binding: "Line Blade 176 w/ Marker Griffon" -> "Line Blade 176"."""
+    return BIND_SPLIT.split(re.sub(r"\s+", " ", str(title or "")).strip(), maxsplit=1)[0]
+
+
+YEAR_PAIR = re.compile(r"(?<![\d.])(20\d{2})\s*[/-]\s*(20\d{2}|\d{2})(?![\d.])")
+YEAR_PAIR2 = re.compile(r"(?<![\d.a-z])'?(\d{2})\s*[/-]\s*'?(\d{2})(?![\d.])")
+YEAR_MY = re.compile(r"(?<![a-z0-9])my\s*'?(\d{4}|\d{2})(?![\d.])")
+YEAR_ONE = re.compile(r"(?<![\d.])(19[89]\d|20[0-4]\d)(?![\d.])")
+YEAR_APOS = re.compile(r"(?<![a-z0-9])'(\d{2})(?![\d/])")
+
+
+def title_year(text):
+    """The model year a title states, or None. A season pair is read as the later season's model year: "25-26",
+    "2025/2026" and "2025-26" are 2026; "MY26", "Season 2025", "(2027)" and "'22" are that year."""
+    t = fold(text)
+    m = YEAR_PAIR.search(t)
+    if m:
+        a, b = int(m.group(1)), int(m.group(2))
+        b = b if b > 100 else 2000 + b
+        return b if b == a + 1 else a
+    m = YEAR_MY.search(t)
+    if m:
+        y = int(m.group(1))
+        return y if y > 100 else 2000 + y
+    m = YEAR_PAIR2.search(t)
+    if m and 10 <= int(m.group(1)) <= 40 and int(m.group(2)) == int(m.group(1)) + 1:
+        return 2000 + int(m.group(2))
+    m = YEAR_ONE.search(t)
+    if m:
+        return int(m.group(1))
+    m = YEAR_APOS.search(t)
+    if m and 0 <= int(m.group(1)) <= 40:
+        return 2000 + int(m.group(1))
+    return None
+
+
+def fair_year(l):
+    """The listing's model year: the year a collector recorded, else the one its title states (the ski part first,
+    then the rest: "… + Salomon Warden 13 bindings 2023" is a 2023 setup)."""
+    y = num(l.get("year"))
+    if y is not None:
+        return int(y)
+    return title_year(ski_part(l.get("title"))) or title_year(l.get("title"))
+
+
+def _kw_hits(rows, flat):
+    """Rows with a keyword in the text, each with the positions its keywords cover."""
+    out = []
+    for r in rows:
+        spans = [sp for k in r["kw"] for sp in phrase_at(k, flat)]
+        if spans:
+            out.append((r, spans))
+    return out
+
+
+def bare_length(title, rows):
+    """A length written without "cm" ("Line Blade 176"): the first number in the title, outside the model's own
+    name, that is one of the lengths the matched model is made in. None when the title names no table model."""
+    for text in (ski_part(title), title):
+        flat = _flat(_toks(text))
+        hits = _kw_hits(rows, flat)
+        if not hits:
+            continue
+        made = set().union(*[r["made"] for r, _ in hits])
+        covered = {i for _, spans in hits for a, b in spans for i in range(a, b)}
+        for i, (p, _) in enumerate(flat):
+            if i not in covered and p.isdigit() and int(p) in made:
+                return int(p)
+    return None
+
+
+def _rental(title_flat, ski_flat, spans, cfg):
+    """A rental build of the model, which is a different ski: one of the kind's rentalWords anywhere in the title
+    ("rental", "TCX"), or one of its rentalAfterModel words (R, RT) standing right after the model's name."""
+    words = {p for p, _ in title_flat}
+    for w in cfg.get("rentalWords") or []:
+        if fold(w) in words:
+            return str(w)
+    after = {fold(w) for w in cfg.get("rentalAfterModel") or []}
+    for _, b in spans:
+        if b >= len(ski_flat) or ski_flat[b][0] not in after:
+            continue
+        alone = (b + 1 >= len(ski_flat) or ski_flat[b + 1][1] != ski_flat[b][1]) and ski_flat[b - 1][1] != ski_flat[b][1]
+        if alone:
+            return ski_flat[b][0].upper()
+    return None
+
+
+def fair_match(l, s, rows=None):
+    """Which table row prices a listing. None for a search with no table rows. Otherwise a dict: row (the row's id,
+    "none" for a named model that fits no row, or None when the ad names no model and stays in unpriced), price,
+    alt (the highest fair price still possible while the year is unknown), basis and unknown (what isn't stated)."""
+    rows = fair_rows(s) if rows is None else rows
+    if not rows:
+        return None
+    cfg = kind_of(s).get("parse") or {}
+    sp = l.get("specs") or {}
+    title = str(l.get("title") or "")
+    ski_flat = _flat(_toks(ski_part(title)))
+    spec_flat = _flat(_toks(f"{sp.get('brand') or ''} {sp.get('model') or ''}"))
+    title_flat = _flat(_toks(title))
+
+    def none(why, named=True):
+        return {"row": "none", "price": None, "alt": None, "basis": "No fair-price row: " + why, "unknown": [], "named": named}
+
+    hits, in_ski = _kw_hits(rows, ski_flat), True
+    if not hits:
+        hits, in_ski = _kw_hits(rows, spec_flat), False
+    if not hits:
+        if sp.get("model"):
+            return none("not a model on the table", False)
+        if sp.get("brand") and fold(sp["brand"]).strip() not in {r["brand"] for r in rows}:
+            return none("not a brand on the table", False)
+        return {"row": None, "price": None, "alt": None, "basis": None, "unknown": ["model"], "named": False}
+    keep, why = [], ""
+    for r, spans in hits:
+        bad = next((x for x in r["ex"] if phrase_at(x, ski_flat) or phrase_at(x, spec_flat)), None)
+        rent = None if bad else _rental(title_flat, ski_flat, spans if in_ski else [], cfg)
+        if bad:
+            why = why or f'"{bad}" marks a different model'
+        elif rent:
+            why = why or f"rental version ({rent})"
+        else:
+            keep.append(r)
+    if not keep:
+        return none(why)
+    unknown = []
+    L = num(sp.get("lengthCm"))
+    if L is not None:
+        fit = [r for r in keep if int(L) in r["lengths"]]
+        if not fit:
+            want = sorted(set().union(*[r["lengths"] for r in keep]))
+            return none(f"{int(L)} cm is not a length on the table ({', '.join(map(str, want))})")
+        keep = fit
+    else:
+        unknown.append("length")
+    Y = fair_year(l)
+    if Y is not None:
+        fit = [r for r in keep if r["years"] and r["years"][0] <= Y <= r["years"][1]]
+        if not fit:
+            return none(f"{Y} is not a model year on the table")
+        keep = fit
+    priced = [r for r in keep if r["fair"]]
+    if not priced:
+        return {"row": None, "price": None, "alt": None, "basis": None, "unknown": unknown, "named": True}
+    best = min(priced, key=lambda r: (r["fair"], r["id"]))
+    top = max(r["fair"] for r in priced)
+    raw = best["raw"]
+    name = str(raw.get("ski") or raw.get("model") or "")
+    ver = f"{raw.get('version') or 'table row'} {raw.get('model_years') or ''}".strip()
+    if Y is None and len(priced) > 1:
+        unknown.append("year")
+        basis = f"{name}: year unknown, priced as {ver}"
+    else:
+        basis = f"{name}, {ver}"
+    if "length" in unknown:
+        basis += "; length not stated"
+    return {"row": best["id"], "price": best["fair"], "alt": top if top > best["fair"] else None, "basis": basis,
+            "unknown": unknown, "named": True}
+
+
+def stamp_fair(l, s):
+    """Write the table's verdict on a listing of a table search (refRow, refPrice, refBasis, refAlt). ds.py owns
+    these fields for a table search; a search with no table rows keeps what its collector wrote. True if changed."""
+    m = fair_match(l, s)
+    if m is None:
+        return False
+    before = tuple(l.get(k) for k in REF_KEYS)
+    for k in REF_KEYS:
+        l.pop(k, None)
+    if m["row"] == "none":
+        l["refRow"], l["refBasis"] = "none", m["basis"]
+    elif m["row"]:
+        whole = lambda v: int(v) if float(v).is_integer() else v  # $325, not 325.0, in the stored file
+        l["refRow"], l["refPrice"], l["refBasis"] = m["row"], whole(m["price"]), m["basis"]
+        if m.get("alt"):
+            l["refAlt"] = whole(m["alt"])
+    return tuple(l.get(k) for k in REF_KEYS) != before
+
+
+def fair_queries(rows):
+    """The table's search keywords with repeats and covered phrases dropped: "line sakana" is left out when
+    "sakana" is there, because a search for the shorter phrase already finds it."""
+    seen, kws = set(), []
+    for r in rows:
+        for k in r["kw"]:
+            key = tuple(p for p, _ in _flat(_toks(k)))
+            if key and key not in seen:
+                seen.add(key)
+                kws.append((k.lower(), key))
+    def inside(a, b):
+        return len(a) < len(b) and any(b[i:i + len(a)] == a for i in range(len(b) - len(a) + 1))
+    return [k for k, key in kws if not any(inside(o, key) for _, o in kws)]
 
 
 # ---------------------------------------------------------------- search limits (v2.5, mirrors itemOutside() in index.html)
@@ -576,7 +884,18 @@ def score(l, s, market, nums):
         outside.append("ship")
     fits = not outside
     is_deal = live and fits and under_market and under_ceiling and reachable and verified and not brand and passed and fresh
-    lead = live and fits and under_market and under_ceiling and reachable and not brand and not is_deal and not failed
+    # v2.9, table searches: while the model year is unknown the listing is priced as the cheapest version it could
+    # be (refPrice) and refAlt holds the dearest. One that would be a deal against refAlt is a lead, so the photo
+    # check can settle the year; it is never a deal until then.
+    table = bool(s.get("priceList")) and s.get("pricing") == "per-item"
+    alt = num(l.get("refAlt")) if table else None
+    alt_pct = (alt - cost) / alt if (alt and cost is not None) else None
+    year_lead = alt_pct is not None and alt_pct >= thr and not under_market
+    lead = live and fits and (under_market or year_lead) and under_ceiling and reachable and not brand and not is_deal and not failed
+    # v2.9: a live comp a collector recorded (compPrice) more than numbers.compGapPct from the table's price.
+    comp, gap = (num(l.get("compPrice")) if table else None), num(nums.get("compGapPct", 20))
+    comp_gap = (comp - ref) / ref if (comp and ref) else None
+    comp_flag = comp_gap is not None and gap is not None and abs(comp_gap) > gap / 100
     # What a lead is waiting on (v2.1). A caution verdict is settled until the price changes after it or it
     # passes numbers.recheckCheckDays; until then it is not photo work, it is "has concerns" for Cameron.
     chk_at = chk.get("at") or ""
@@ -589,7 +908,8 @@ def score(l, s, market, nums):
             "concern": concern, "reconfirm": reconfirm, "photoWork": photo_work,
             "needLevel": need, "branded": brand, "underMarket": under_market, "underCeiling": under_ceiling,
             "inRadius": in_radius, "homeDist": None if home is None else round(home), "fresh": fresh,
-            "checkPassed": passed, "outside": outside, "shipEst": ship_est, "nearFirst": bool(kd.get("nearFirst"))}
+            "checkPassed": passed, "outside": outside, "shipEst": ship_est, "nearFirst": bool(kd.get("nearFirst")),
+            "yearLead": lead and year_lead, "alt": alt, "compGap": comp_gap if comp_flag else None}
 
 
 # ---------------------------------------------------------------- probably gone (v2.4, mirrors probablyGone() in index.html)
@@ -799,6 +1119,10 @@ def op_upsert(st, items, at):
         if not lid:
             die("upsert: every listing needs an id")
         rel, m = st.find(lid)
+        # v2.9: for a table search the fair price comes from the table (stamp_fair below), never from a collector.
+        if fair_rows(st.searches().get((m[lid] if m is not None else inc).get("searchId"))):
+            for k in REF_KEYS:
+                inc.pop(k, None)
         if m is None:
             for f in ("searchId", "source", "url", "title"):
                 if not inc.get(f):
@@ -859,6 +1183,7 @@ def op_upsert(st, items, at):
             else:
                 cur.pop("specsAuto", None)
         fill_specs(cur, st.searches().get(cur.get("searchId")))
+        stamp_fair(cur, st.searches().get(cur.get("searchId")))
         st.write(rel, m)
         if lid in pasted:
             del pasted[lid]
@@ -1016,11 +1341,40 @@ def op_specs(st, sid, at):
             continue
         rel = f"listings/{s_id}.json"
         m = st.read(rel, {}) or {}
-        changed = sum(1 for l in m.values() if fill_specs(l, s))
+        changed = sum(1 for l in m.values() if (fill_specs(l, s) | stamp_fair(l, s)))
         if changed:
             st.write(rel, m)
         n += changed
     return f"specs filled from titles on {n} listing(s)"
+
+
+def restamp(st):
+    """Fill specs and stamp the table's price on every listing of every table search. Returns how many changed."""
+    n = 0
+    for s_id, s in st.searches().items():
+        if not fair_rows(s):
+            continue
+        rel = f"listings/{s_id}.json"
+        m = st.read(rel, None)
+        if not m:
+            continue
+        changed = sum(1 for l in m.values() if (fill_specs(l, s) | stamp_fair(l, s)))
+        if changed:
+            st.write(rel, m)
+        n += changed
+    return n
+
+
+def op_prices(st, table, at):
+    """v2.9: replace the fair-price table (a build chat's CSV import) when one is given, then re-price every
+    listing of a table search from it. Collectors never run this."""
+    if table is not None:
+        if not isinstance(table, dict) or not isinstance(table.get("rows"), list):
+            die("prices: the table must be an object with a rows list")
+        st.write(FAIR, table)
+    set_fair(st.fair())
+    n = restamp(st)
+    return (f"fair-price table saved ({len(FAIR_ROWS)} rows); " if table is not None else "") + f"{n} listing(s) re-priced"
 
 
 def op_unpaste(st, lid, at):
@@ -1058,6 +1412,7 @@ OPS_FN = {
     "run": lambda st, a, at: op_run(st, a["run"], at),
     "unpaste": lambda st, a, at: op_unpaste(st, a["id"], at),
     "specs": lambda st, a, at: op_specs(st, a.get("id"), at),
+    "prices": lambda st, a, at: op_prices(st, a.get("table"), at),
     "beat": lambda st, a, at: op_beat(st, a["collector"], a["beat"], at),
 }
 
@@ -1143,6 +1498,8 @@ def replay(st, ops):
         f.write(now_iso() + "\n")
     git(st, "reset", "-q", "--hard", "origin/main")
     st.reset_cache()
+    set_kinds(st.rules())
+    set_fair(st.fair())
     skipped = []
     for o in ops:
         try:
@@ -1232,6 +1589,10 @@ def line(l, sc=None):
         bits.append(f"{sc['pct']*100:.0f}% under" if sc["pct"] >= 0 else f"{-sc['pct']*100:.0f}% over")
     if sc and sc.get("shipEst"):
         bits.append(f"+{money(sc['shipEst'])} ship est.")
+    if l.get("refAlt"):
+        bits.append(f"YEAR UNKNOWN (priced as the older version; newer version fair {money(l['refAlt'])})")
+    if sc and sc.get("compGap") is not None:
+        bits.append(f"COMPS DIFFER (comp {money(l.get('compPrice'))} vs table {money(sc.get('ref'))})")
     sp = l.get("specs") or {}
     if sp:
         w = f"{sp['waistMm']}mm" + ("(model name)" if sp.get("waistFrom") == "model name" else "") if sp.get("waistMm") else "no waist"
@@ -1244,6 +1605,8 @@ def line(l, sc=None):
         bits.append("price needs re-confirming")
     elif sc and sc.get("concern"):
         bits.append("caution (settled)")
+    elif sc and sc.get("yearLead"):
+        bits.append(f"needs L{sc['needLevel']} check and the model year (a deal only if it is the newer version)")
     elif sc and sc.get("lead"):
         bits.append(f"needs L{sc['needLevel']} check")
     if l.get("gone"):
@@ -1287,6 +1650,12 @@ def cmd_summary(st):
         lim = limits_text(s)
         if lim:
             print(f"  limits: {lim}")
+        rows = fair_rows(s)
+        if rows:
+            print(f"  fair prices: list {s.get('priceList')} · {len(rows)} rows · search by: {' | '.join(fair_queries(rows))}"
+                  "  (ds prices shows the rows; ds match \"<title>\" says which search and row a card lands in)")
+        elif s.get("priceList"):
+            print(f"  fair prices: list {s.get('priceList')} has NO ROWS in {FAIR}; nothing in this search can be priced")
         print(f"  {len(open_)} open · market {money(mk['value']) if mk['value'] else '-'} ({mk['basis']}) · "
               f"{len(deals)} deals · {len(leads)} deal-priced needing checks · {len(concerns)} with concerns (caution) · "
               f"{len(pend)} pending checks · {len(stale)} due for refresh · {len(pg)} probably gone (hidden) · "
@@ -1322,6 +1691,8 @@ def limits_text(s):
     bits = []
     if s.get("models"):
         bits.append("models " + ", ".join(str(m) for m in s["models"]))
+    if fair_rows(s):
+        bits.append("models and prices from the fair-price table")
     for k, v in sorted((s.get("specLimits") or {}).items()):
         if isinstance(v, dict) and (v.get("min") is not None or v.get("max") is not None):
             bits.append(f"{k} {v.get('min') if v.get('min') is not None else 'any'}-{v.get('max') if v.get('max') is not None else 'any'}")
@@ -1415,6 +1786,8 @@ def cmd_queue(st, argv):
             if not (sc["photoWork"] or sc["reconfirm"]):
                 continue
             why = "re-confirm price" if sc["reconfirm"] else (f"L{sc['needLevel']} check" + ("" if l.get("verified") is not False else ", ad not opened yet"))
+            if sc["yearLead"]:
+                why += ", settle the model year from the topsheet (a deal only if it is the newer version)"
             # v2.6: for a kind with nearFirst (skis), listings within radiusMi come before ship-in ones.
             far = 1 if (sc["nearFirst"] and not sc["inRadius"]) else 0
             rows.append((l, sc, (0 if sc["reconfirm"] else 1, far, -(sc["pct"] or 0), sc["homeDist"] if sc["homeDist"] is not None else 1e9), why))
@@ -1498,11 +1871,234 @@ def cmd_score(st, sid):
         if outside_hidden(l, sc):
             outs += 1
             continue
-        if sc["underMarket"] or sc["isDeal"]:
+        if sc["underMarket"] or sc["isDeal"] or sc["yearLead"]:
             n += 1
             print(line(l, sc) + f" | ref {money(sc['ref'])} cost {money(sc['cost'])}"
                   f"{' | branded' if sc['branded'] else ''}{'' if sc['fresh'] else ' | price not confirmed in ' + str(nums.get('priceFreshHours')) + ' h'}")
     print(f"({n} deal-priced; {outs} outside the search's limits left out, never deals)")
+
+
+# ---------------------------------------------------------------- fair-price table commands (v2.9)
+CSV_NEED = ("list", "ski", "brand", "model", "search_keywords", "model_years", "match_lengths_cm", "fair_used_with_bindings_usd")
+CSV_NUMBERS = ("rank", "tip_mm", "waist_mm", "tail_mm", "radius_m", "new_price_usd", "fair_used_with_bindings_usd",
+               "score_exact_model", "score_whole_line", "my_length_cm")
+CSV_DROP = ("deal_price_20pct_usd",)  # the deal price is the search's dealPct applied to the fair price, so it isn't stored
+
+
+def _slug(x):
+    return re.sub(r"[^a-z0-9]+", "-", fold(x)).strip("-")
+
+
+def load_csv_table(path):
+    """Cameron's CSV -> (table, warnings). Every problem is listed and nothing is written when there is one."""
+    import csv
+    if not os.path.isfile(path):
+        die(f"prices import: no file {path}")
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        rd = csv.DictReader(f)
+        cols = [(c or "").strip() for c in (rd.fieldnames or [])]
+        raw = [{(k or "").strip(): (v or "").strip() for k, v in r.items() if k} for r in rd]
+    missing = [c for c in CSV_NEED if c not in cols]
+    if missing:
+        die("prices import: the CSV has no column " + ", ".join(missing) + ". Nothing was changed.")
+    rows, problems, warns, seen = [], [], [], set()
+    for i, r in enumerate(raw, start=2):
+        if not any(r.values()):
+            continue
+        where = f"line {i} ({r.get('ski') or r.get('model') or '?'} {r.get('model_years') or ''})".replace(" )", ")")
+        row = {}
+        for k in cols:
+            v = r.get(k, "")
+            if v == "" or k in CSV_DROP or not k:
+                continue
+            row[k] = (int(v) if re.fullmatch(r"-?\d+", v) else float(v)) if (k in CSV_NUMBERS and re.fullmatch(r"-?\d+(\.\d+)?", v)) else v
+        for c in ("list", "model", "search_keywords"):
+            if not r.get(c):
+                problems.append(f"{where}: {c} is empty")
+        fair = num(row.get("fair_used_with_bindings_usd"))
+        if fair is None or fair <= 0:
+            problems.append(f"{where}: fair_used_with_bindings_usd is not a price ({r.get('fair_used_with_bindings_usd')!r})")
+        if not _ints(r.get("model_years"), 1990, 2100):
+            problems.append(f"{where}: model_years has no year ({r.get('model_years')!r})")
+        want = _ints(r.get("match_lengths_cm"), 80, 230)
+        if not want:
+            problems.append(f"{where}: match_lengths_cm has no length ({r.get('match_lengths_cm')!r})")
+        made = _ints(r.get("lengths_made_cm"), 80, 230)
+        if made and want and not set(want) <= set(made):
+            warns.append(f"{where}: match length {sorted(set(want) - set(made))} is not in lengths_made_cm")
+        deal = num(r.get("deal_price_20pct_usd"))
+        if deal is not None and fair and abs(deal - fair * 0.8) > 0.5:
+            warns.append(f"{where}: the CSV's deal price {money(deal)} is not 80% of fair {money(fair)}; the deal price comes from the search's dealPct")
+        rid = _slug(f"{r.get('list')} {r.get('model')} {r.get('model_years')}")
+        if rid in seen:
+            problems.append(f"{where}: a second row for the same list, model and model_years")
+        seen.add(rid)
+        row["id"] = rid
+        rows.append(row)
+    if not rows:
+        problems.append("the CSV has no rows")
+    if problems:
+        die("prices import: the CSV was refused and nothing was changed:\n  " + "\n  ".join(problems))
+    table = {"note": "Cameron's fair used prices, bindings included: one row per model and model-year group. Imported from his CSV "
+                     "by a build chat with ds.py prices import; collectors and the page only read it. Row fields keep the CSV's column names.",
+             "source": os.path.basename(path), "rows": rows}
+    return table, warns
+
+
+def cmd_prices(st, argv):
+    if argv and argv[0] == "stamp":
+        record(st, "prices", {"table": None})
+        return
+    if argv and argv[0] == "import":
+        if COLLECTOR:
+            die("prices import: only a build chat changes the fair-price table")
+        if len(argv) < 2:
+            die("prices import <csv> [--dry]")
+        table, warns = load_csv_table(argv[1])
+        old = {r.get("id"): r for r in (st.fair().get("rows") or []) if isinstance(r, dict)}
+        new = {r["id"]: r for r in table["rows"]}
+        f = "fair_used_with_bindings_usd"
+        for rid, r in new.items():
+            if rid not in old:
+                print(f"  new      {rid}: fair {money(r.get(f))}")
+            elif num(old[rid].get(f)) != num(r.get(f)):
+                print(f"  price    {rid}: fair {money(old[rid].get(f))} -> {money(r.get(f))}")
+            elif old[rid] != r:
+                print(f"  changed  {rid}: " + ", ".join(sorted(k for k in set(old[rid]) | set(r) if old[rid].get(k) != r.get(k))))
+        for rid in old:
+            if rid not in new:
+                print(f"  removed  {rid}")
+        if {k: v for k, v in st.fair().items() if k != "source"} == {k: v for k, v in table.items() if k != "source"}:
+            print("  no change: the table already matches this CSV")
+        lists = {str(r.get("list") or "").strip().lower() for r in table["rows"]}
+        used = {str(x.get("priceList") or "").strip().lower() for x in st.searches().values() if x.get("priceList")}
+        for x in sorted(lists - used):
+            warns.append(f"list {x!r} has rows but no search points at it (a search's priceList)")
+        for x in sorted(used - lists):
+            warns.append(f"a search's priceList is {x!r} but the CSV has no rows for it")
+        for w in warns:
+            print("  note: " + w)
+        if "--dry" in argv:
+            print(f"dry run: {len(table['rows'])} rows read, nothing written")
+            return
+        record(st, "prices", {"table": table})
+        return
+    t = st.fair()
+    print(f"{FAIR} · {len(FAIR_ROWS)} rows" + (f" · from {t.get('source')}" if t.get("source") else ""))
+    nums = st.rules().get("numbers", {})
+    shown = set()
+    for sid, s in st.searches().items():
+        rows = fair_rows(s)
+        if not rows:
+            continue
+        thr = (num(s.get("dealPct")) if num(s.get("dealPct")) is not None else nums.get("dealPctDefault", 15)) / 100
+        print(f"\n[{sid}] {s.get('name')} · list {s.get('priceList')} · a deal is {thr * 100:.0f}% or more under fair, shipping counted")
+        for r in rows:
+            raw = r["raw"]
+            shown.add(r["id"])
+            print(f"  {r['id']}: {raw.get('ski')} | {raw.get('version')} | {raw.get('model_years')} | {', '.join(map(str, sorted(r['lengths'])))} cm | "
+                  f"fair {money(r['fair'])} | deal at {money(r['fair'] * (1 - thr))} or less")
+            print(f"      keywords: {'; '.join(r['kw'])}" + (f"   not: {'; '.join(r['ex'])}" if r["ex"] else ""))
+        print(f"  search by: {' | '.join(fair_queries(rows))}")
+    loose = [r["id"] for r in FAIR_ROWS if r["id"] not in shown]
+    if loose:
+        print("\nrows no search points at: " + ", ".join(loose))
+    # One combined read per site for the table searches (this run's due ones for a collector, else every one that is on).
+    ss = st.searches()
+    due = set(run_plan(st)["due"]) if COLLECTOR else {sid for sid, x in ss.items() if search_on(x)}
+    rows = [r for sid, x in ss.items() if sid in due for r in fair_rows(x)]
+    q = fair_queries(rows)
+    if q:
+        who = "due this run" if COLLECTOR else "that are on"
+        print(f"\nCOMBINED QUERIES for the table searches {who} ({', '.join(sid for sid, x in ss.items() if sid in due and fair_rows(x))}): read each shared site once, then file every card with ds match")
+        # A keyword of several words is quoted, so "bent 100" is that phrase and not any ad with both words in it.
+        qq = [f'"{k}"' if " " in k else k for k in q]
+        print("  Craigslist, one OR query: (" + "|".join(qq) + ")")
+        print("  eBay, one OR query: (" + ",".join(qq) + ")")
+        print("  one at a time elsewhere: " + " · ".join(q))
+
+
+def exclude_words(s):
+    return [w.strip() for w in str((s or {}).get("exclude") or "").split(",") if w.strip()]
+
+
+def match_title(st, title, year=None, length=None):
+    """Dry run for one title: every table search's verdict, as a list of dicts. Changes nothing."""
+    nums = st.rules().get("numbers", {})
+    out = []
+    for sid, s in st.searches().items():
+        rows = fair_rows(s)
+        if not rows:
+            continue
+        l = {"title": title}
+        if year is not None:
+            l["year"] = year
+        if length is not None:
+            l["specs"] = {"lengthCm": length}
+        fill_specs(l, s)
+        m = fair_match(l, s, rows)
+        thr = (num(s.get("dealPct")) if num(s.get("dealPct")) is not None else nums.get("dealPctDefault", 15)) / 100
+        res = {"search": sid, "name": s.get("name"), "match": False, "named": bool(m.get("named")), "why": "", "row": None,
+               "fair": None, "dealAt": None, "alt": None, "leadAt": None, "basis": None, "unknown": m.get("unknown") or [], "specs": l.get("specs") or {}}
+        junk = next((w for w in exclude_words(s) if phrase_at(w, _flat(_toks(title)))), None)
+        lim = spec_outside(l, s)
+        if not m.get("named"):
+            res["why"] = "names no model on its table"
+        elif m["row"] == "none":
+            res["why"] = str(m["basis"]).replace("No fair-price row: ", "")
+        elif junk:
+            res["why"] = f'"{junk}" is one of the search\'s exclude words'
+        elif m["row"] is None:
+            res["why"] = "the table has no price for it"
+        elif lim:
+            res["why"] = "outside the search's limits: " + ", ".join(lim)
+        else:
+            res.update(match=True, row=m["row"], fair=m["price"], dealAt=round(m["price"] * (1 - thr), 2), basis=m["basis"])
+            if m.get("alt"):
+                res.update(alt=m["alt"], leadAt=round(m["alt"] * (1 - thr), 2))
+        out.append(res)
+    return out
+
+
+def cmd_match(st, argv):
+    if not FAIR_ROWS:
+        die(f"match: {FAIR} has no rows")
+    opts = {}
+    for flag in ("--year", "--length"):
+        if flag in argv:
+            i = argv.index(flag)
+            opts[flag] = num(argv[i + 1]) if i + 1 < len(argv) else None
+            del argv[i:i + 2]
+    as_json = "--json" in argv
+    argv = [a for a in argv if a != "--json"]
+    if not argv:
+        die('match "<title>" [--year Y] [--length L] [--json]   or   match -   (one title per line)')
+    titles = [t.strip() for t in sys.stdin.read().splitlines() if t.strip()] if argv[0] == "-" else [" ".join(argv)]
+    year = int(opts["--year"]) if opts.get("--year") is not None else None
+    length = int(opts["--length"]) if opts.get("--length") is not None else None
+    allres = [(t, match_title(st, t, year, length)) for t in titles]
+    if as_json:
+        print(json.dumps([{"title": t, "results": r} for t, r in allres], indent=1, ensure_ascii=False))
+        return
+    for t, res in allres:
+        hits = [r for r in res if r["match"]]
+        if len(titles) > 1:
+            if hits:
+                print(f"{t} -> " + "; ".join(f"{r['search']} | {r['row']} | fair {money(r['fair'])} | deal at {money(r['dealAt'])} or less"
+                                             + (f" | YEAR UNKNOWN, lead at {money(r['leadAt'])} or less" if r["alt"] else "") for r in hits)
+                      + (" | CLASH: more than one search" if len(hits) > 1 else ""))
+            else:
+                why = "; ".join(f"{r['search']}: {r['why']}" for r in res if r["named"]) or "names no model on the table"
+                print(f"{t} -> no match ({why})")
+            continue
+        print(t)
+        for r in res:
+            if r["match"]:
+                print(f"  {r['search']:10} MATCH  {r['row']} · {r['basis']} · fair {money(r['fair'])} · deal at {money(r['dealAt'])} or less"
+                      + (f" · year unknown: the newer version's fair is {money(r['alt'])}, so a lead at {money(r['leadAt'])} or less" if r["alt"] else ""))
+            else:
+                print(f"  {r['search']:10} no     {r['why']}")
+        print("-> " + (", ".join(r["search"] for r in hits) + (" (CLASH: a title should land in one search; fix the table's exclude words)" if len(hits) > 1 else "") if hits else "no match"))
 
 
 def parse_json_arg(a):
@@ -1520,6 +2116,7 @@ def main():
     root = find_data(argv)
     st = Store(root)
     set_kinds(st.rules())
+    set_fair(st.fair())
     if not COLLECTOR and os.path.exists(st.path(".ds-collector")):
         COLLECTOR = open(st.path(".ds-collector")).read().strip()
     if not argv or argv[0] in ("help", "-h", "--help"):
@@ -1607,6 +2204,10 @@ def dispatch(st, c, a):
         record(st, "unpaste", {"id": a[0]})
     elif c == "specs":
         record(st, "specs", {"id": a[0] if a else None})
+    elif c == "prices":
+        cmd_prices(st, a)
+    elif c == "match":
+        cmd_match(st, a)
     elif c == "commit":
         commit(st, a[0] if a else "update")
     elif c == "pull":
