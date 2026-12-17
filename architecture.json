@@ -1,6 +1,6 @@
 {
  "title": "Two collectors and the page share one private data repo and one rules record",
- "version": "2.10.1",
+ "version": "2.11",
  "builtFrom": "index.html + js/github-db.js, collectors/cloud.md and pc.md, tools/ds.py, rules.json v1.13 and fair-prices.json, as of Dec 17",
  "updatedAt": "2026-12-17",
  "columns": [
@@ -452,7 +452,8 @@
     "A scheduled collector run (rules schedule.runs) more than 3 hours old with no check-in after it counts as missed",
     "For table searches the page reads the fair price ds.py stamped on each listing; it never matches listings to rows itself",
     "Files under archive/ are never downloaded",
-    "Run now only saves a request (runRequest) on the search; the page can't start a collector, so the next scheduled run or a run started from the chat answers it"
+    "Run now only saves a request (runRequest) on the search; the page can't start a collector, so the next scheduled run or a run started from the chat answers it",
+    "A listing's model year leads its title on Listings and the deal strip when the collector recorded one and the title doesn't already say it (v2.11)"
    ],
    "keywords": [
     "page",

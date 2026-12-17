@@ -701,7 +701,7 @@ const RULES = {
 let RULES_DOC = null;
 let FAIR = null;  // v2.9: fair-prices.json, the fair-price list the table searches are priced from (read only)
 const TABS = ["listings","searches","sites","checks","how"];
-const PAGE_VERSION = "2.10";
+const PAGE_VERSION = "2.11";
 let ARCH = null, archState = "loading";
 const EMPTY = document.getElementById("empty").outerHTML;
 const $ = id => document.getElementById(id);
@@ -996,6 +996,11 @@ function modelMatch(l, s){
    fair-prices.json, imported from Cameron's CSV in a build chat. ds.py matches each listing to a row and stamps
    refRow, refPrice, refBasis and refAlt on it (fair_match(), stamp_fair()); the page only reads those stamps and
    shows the list. refRow "none" means the ad names a listed model but fits no row: outside the search. */
+// v2.11: the model year leads the listing's title wherever a listing is named, when the collector recorded one
+// (l.year) and the title doesn't already say it. Ski titles are "<Brand> <Model> <length> cm + <binding>", so
+// without this the year only showed inside the fair-price note. A listing with no year recorded is left as is;
+// a table-search listing then carries the "year unknown" pill.
+function titleWithYear(l){ const y=num(l?.year), t=String(l?.title||""); return (y!=null && y>=1900 && y<=2100 && !t.includes(String(y))) ? `${y} ${t}` : t; }
 function isTable(s){ return !!(s && s.priceList) && s.pricing==="per-item"; }
 function fairRows(s){ const pl=String(s?.priceList||"").trim().toLowerCase(), rows=Array.isArray(FAIR?.rows)?FAIR.rows:[]; return pl ? rows.filter(r=>r && typeof r==="object" && String(r.list||"").trim().toLowerCase()===pl) : []; }
 function fairModels(s){ return [...new Set(fairRows(s).map(r=>String(r.ski||r.model||"").trim()).filter(Boolean))]; }
@@ -1703,7 +1708,7 @@ function dealCard(r){
   return `<a class="dcard${u&&/^https:\/\//.test(u)?"":" noimg"}" href="${esc(l.url||"#")}" target="_blank" rel="noopener" title="${esc(l.check?.summary?"Checked: "+l.check.summary:"")}">
     ${u&&/^https:\/\//.test(u)?`<img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentNode.classList.add('noimg');this.remove()">`:""}
     <div class="dbody"><div class="dtop"><span class="amt">${money(l.price)}</span><span class="pill deal">${Math.round(sc.pct*100)}% under</span>${num(l.shipCost)?`<span class="note">+ ${money(l.shipCost)} ship</span>`:sc.shipEst?`<span class="note">+ ${money(sc.shipEst)} ship (est.)</span>`:""}</div>
-    <h3>${esc(l.title)}</h3><div class="note">${esc(where)}${s.pricing==="per-item"&&l.refPrice?` · fair used ${money(l.refPrice)}`:""}${sc.compGap!=null?` · comps differ (${money(l.compPrice)})`:""}</div>
+    <h3>${esc(titleWithYear(l))}</h3><div class="note">${esc(where)}${s.pricing==="per-item"&&l.refPrice?` · fair used ${money(l.refPrice)}`:""}${sc.compGap!=null?` · comps differ (${money(l.compPrice)})`:""}</div>
     <div class="note">Price confirmed on the ad ${esc(ago(sc.confirmedAt))}</div></div></a>`;
 }
 function renderStrip(rows){
@@ -1763,7 +1768,7 @@ function rowHtml({l,s,sc,d,ds,st,pg,bid}){
   const acts=`<div class="acts" role="group" aria-label="Mark this listing">${[["watching","Watch","Watching"],["contacted","Contacted","Contacted"],["passed","Pass","Passed"]].map(([v,t,on])=>`<button type="button" class="act${v==="passed"?" pass":""}" data-id="${esc(l.id)}" data-v="${v}" aria-pressed="${l.status===v}"${canWrite?"":" disabled"}>${l.status===v?on:t}</button>`).join("")}</div>`;
   return `<article class="row${(st==="passed"||st==="outside"||off)?" passed":""}">
     <div class="price"><span class="amt">${money(l.price)}</span>${wasHtml}${off?"":pill}</div>
-    <div class="title">${lead}${l.url?`<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.title)}</a>`:esc(l.title)}</div>
+    <div class="title">${lead}${l.url?`<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(titleWithYear(l))}</a>`:esc(titleWithYear(l))}</div>
     ${acts}
     <div class="meta">${photos}${unv}${outPill}${yearPill}${compPill}${tb}${ckLabel}${isAll()?`<span>${esc(s.name)}</span>`:""}<span>${esc(site(l.source).name)}</span>${l.miles?`<span class="num">${miles(l.miles)}</span>`:""}<span>${esc(l.location||"")}</span>${distTxt}${specTxt}${ship}<span>${esc(l.seller||"")}${l.sellerType?` (${esc(l.sellerType)})`:""}</span>${ref}${change}<span>found ${esc(ago(l.foundAt))}</span>${freshTxt}${outNote}${yearNote}${radiusNote}${lnote}${ckNote}</div>
   </article>`;
