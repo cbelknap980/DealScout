@@ -24,6 +24,8 @@ Commands (run `ds.py help` for the list):
   upsert '<json>' | upsert -       add or update listings (object or array)
   check <id> '<json>'              set a listing's legitimacy check
   gone <id> ["note"]               mark a listing sold or expired
+  signs [<site>]                   (v2.12.1) each site's live and gone signs for the LIVE TEST: every upsert of an ad
+                                   you opened (lastChecked or verified true) carries "live", the control you saw
   alerted <id> [iso]               record that a deal email went out
   watchsent <id> [<id> ...]        (v2.12) record that a watched listing's update went out in an email
   route <cloud|pc> <site> '<json>' write your own connection route for a site
@@ -1164,13 +1166,83 @@ def clean_posted(v, at):
     return d.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+# ---------------------------------------------------------------- live test (v2.12.1, rules v1.15)
+# Dec 17 2026: 11 sold SidelineSwap pairs reached the page because sold pages still say "Quantity 1 available" and
+# show a delivery estimate, and a run read those as live. Now every upsert of an ad the collector opened (it sets
+# lastChecked, or verified true) must say which buy or contact control it saw on the ad ("live"), and ds.py checks
+# that against rules.json liveCheck: never a sold sign, never a line sold pages show too, and for a site with a
+# strict list, one of that site's controls. Rules without liveCheck turn the test off.
+LIVE_FILLER = {"button", "buttons", "link", "links", "shown", "shows", "showing", "visible", "present", "seen", "page",
+               "the", "a", "an", "is", "are", "yes", "and", "or", "with", "in", "on", "item", "block", "still",
+               "listed", "listing", "text", "ad", "says", "has", "there", "it"}
+
+
+def live_cfg(rules):
+    lc = (rules or {}).get("liveCheck")
+    return lc if isinstance(lc, dict) else None
+
+
+def _phrase_re(p):
+    return re.compile(r"(?<![a-z0-9])" + re.escape(str(p).lower().strip()) + r"(?![a-z0-9])")
+
+
+def live_problem(cfg, site, live):
+    """None when `live` (the control the collector quoted from the ad) passes, else what is wrong with it."""
+    sc = (cfg.get("sites") or {}).get(site) or {}
+    text = re.sub(r"\s+", " ", str(live or "")).strip().lower()
+    if not text:
+        return "no live sign"
+    for w in cfg.get("staleWords") or []:
+        if _phrase_re(w).search(text):
+            return f'"{live}" is not a fresh read (a stored copy proves nothing about today)'
+    for w in list(sc.get("gone") or []) + list(cfg.get("goneWords") or []):
+        if _phrase_re(w).search(text):
+            return f'"{live}" is a sold or gone sign ("{w}")'
+    rest = text
+    for p in sorted(list(sc.get("notLive") or []) + list(cfg.get("notLive") or []), key=lambda s: -len(str(s))):
+        rest = _phrase_re(p).sub(" ", rest)
+    words = [w for w in re.findall(r"[a-z0-9]+", rest) if w not in LIVE_FILLER and not w.isdigit()]
+    if not words:
+        return f'"{live}" is not a buy or contact control (quantity, delivery, shipping and pay-later lines show on sold pages too)'
+    signs = sc.get("live") or []
+    if sc.get("strict") and signs and not any(_phrase_re(s).search(rest) for s in signs):
+        return f'"{live}" is not one of {site}\'s live signs'
+    return None
+
+
+def live_refusals(st, items):
+    """Each opened ad in an upsert (lastChecked or verified true) that fails the live test, with what to do."""
+    cfg = live_cfg(st.rules())
+    if not cfg:
+        return []
+    L = None
+    out = []
+    for it in items if isinstance(items, list) else [items]:
+        if not isinstance(it, dict) or not (it.get("lastChecked") or it.get("verified") is True or "live" in it):
+            continue
+        site = it.get("source")
+        if not site:
+            L = L if L is not None else st.all_listings()
+            site = (L.get(it.get("id")) or {}).get("source")
+        why = live_problem(cfg, site, it.get("live"))
+        if why:
+            sc = (cfg.get("sites") or {}).get(site) or {}
+            gone = ", ".join(list(sc.get("gone") or []) + ["sold", "ended", "removed", "no longer available"])
+            sign = ("one of " + ", ".join(sc.get("live")) if sc.get("live") else "the button or link that buys it or contacts the seller")
+            out.append(f"{it.get('id')}: {why}. LIVE TEST: if the ad shows {gone}, use ds gone instead. Otherwise send "
+                       f"\"live\" with {sign}, quoted from the ad. If you didn't open the ad this run, leave out "
+                       f"lastChecked and verified.")
+    return out
+
+
 def op_upsert(st, items, at):
     if isinstance(items, dict):
         items = [items]
     pasted = st.pasted()
     changed = 0
     for inc in items:
-        inc = {k: v for k, v in inc.items() if k not in ("status", "specsAuto")}  # status is Cameron's; specsAuto is ds.py's
+        inc = {k: v for k, v in inc.items() if k not in ("status", "specsAuto", "liveSign", "liveAt")}  # status is Cameron's; the rest ds.py's
+        live = inc.pop("live", None)  # v2.12.1: the live sign (checked in dispatch before it was recorded)
         # v1.14: the listed date is kept only when readable; a card photo only as an https link.
         if "postedAt" in inc:
             inc["postedAt"] = clean_posted(inc["postedAt"], at)
@@ -1247,6 +1319,9 @@ def op_upsert(st, items, at):
                 cur["specsAuto"] = sorted(auto)
             else:
                 cur.pop("specsAuto", None)
+        if live:
+            cur["liveSign"] = re.sub(r"\s+", " ", str(live)).strip()[:80]
+            cur["liveAt"] = at
         fill_specs(cur, st.searches().get(cur.get("searchId")))
         stamp_fair(cur, st.searches().get(cur.get("searchId")))
         st.write(rel, m)
@@ -2343,6 +2418,29 @@ def cmd_match(st, argv):
         print("-> " + (", ".join(r["search"] for r in hits) + (" (CLASH: a title should land in one search; fix the table's exclude words)" if len(hits) > 1 else "") if hits else "no match"))
 
 
+def cmd_signs(st, argv):
+    """v2.12.1: the LIVE TEST signs from rules.json liveCheck, for every site or one."""
+    cfg = live_cfg(st.rules())
+    if not cfg:
+        print("No liveCheck in rules.json: the live test is off.")
+        return
+    sites = (cfg.get("sites") or {})
+    ids = argv[:1] or sorted(set(sites) | set(st.sites()))
+    print("LIVE TEST (rules " + str(st.rules().get("version") or "") + "): look for a gone sign first (ds gone); else quote a live sign as \"live\" in ds upsert.")
+    print("  any site, gone: " + ", ".join(cfg.get("goneWords") or []) + "; never proof of live: " + ", ".join(cfg.get("notLive") or []))
+    for sid in ids:
+        sc = sites.get(sid) or {}
+        live = ", ".join(sc.get("live") or []) or "the control that buys it or contacts the seller"
+        line = f"  {sid:<14} live ({'one of these' if sc.get('strict') and sc.get('live') else 'e.g.'}): {live}"
+        if sc.get("gone"):
+            line += " | gone: " + ", ".join(sc["gone"])
+        if sc.get("notLive"):
+            line += " | not proof: " + ", ".join(sc["notLive"])
+        print(line)
+        if sc.get("note"):
+            print("                 " + sc["note"])
+
+
 def parse_json_arg(a):
     if a == "-":
         return json.load(sys.stdin)
@@ -2407,7 +2505,13 @@ def dispatch(st, c, a):
         d = miles_between(zip_coords(z), [float(a[0]), float(a[1])])
         print("null" if d is None else round(d))
     elif c == "upsert":
-        record(st, "upsert", {"items": parse_json_arg(a[0])})
+        items = parse_json_arg(a[0])
+        bad = live_refusals(st, items)  # v2.12.1: nothing in the batch is stored while one opened ad fails the live test
+        if bad:
+            die("upsert refused, nothing stored:\n  " + "\n  ".join(bad))
+        record(st, "upsert", {"items": items})
+    elif c == "signs":
+        cmd_signs(st, a)
     elif c == "check":
         record(st, "check", {"id": a[0], "check": parse_json_arg(a[1])})
     elif c == "gone":
