@@ -16,12 +16,15 @@
     re-applied to the newest copy (up to 3 tries).
 
   Collections the page asks for, and the files behind them
-    meta      rules.json (doc "rules") + architecture.json from this site (doc "architecture")
+    meta      rules.json (doc "rules") + fair-prices.json (doc "fairPrices", read only, v2.9)
+              + architecture.json from this site (doc "architecture")
     searches  searches.json                         (read and write)
     listings  listings/*.json + pasted.json, with status.json laid over each listing
     runs      runs.json                             (read only)
     collectors heartbeat.json: each collector's last check-in, docs "cloud" and "pc" (read only, v2.8)
     sources   sites.json                            (read only)
+
+  Files under archive/ (old listings kept for their history, v2.9) are never downloaded.
 */
 (function () {
   "use strict";
@@ -102,7 +105,8 @@
         if (!r.ok) throw DbError("unavailable", "GitHub answered " + r.status + ".");
         treeEtag = r.headers.get("ETag");
         return r.json().then(function (tree) {
-          var want = (tree.tree || []).filter(function (e) { return e.type === "blob" && /\.json$/.test(e.path); });
+          // archive/ holds old listings kept for their history (v2.9); the page never reads them.
+          var want = (tree.tree || []).filter(function (e) { return e.type === "blob" && /\.json$/.test(e.path) && !/^archive\//.test(e.path); });
           var keep = {};
           var jobs = want.map(function (e) {
             keep[e.path] = true;
@@ -149,6 +153,9 @@
     if (name === "meta") {
       var rules = fileJson("rules.json", null);
       if (rules) out.push({ id: "rules", data: rules });
+      // v2.9: the fair-price table the table searches (search.priceList) are priced from. ds.py writes it; the page only shows it.
+      var fair = fileJson("fair-prices.json", null);
+      if (fair && typeof fair === "object") out.push({ id: "fairPrices", data: fair });
       if (arch) out.push({ id: "architecture", data: arch });
     } else if (name === "searches") {
       var s = fileJson("searches.json", {});

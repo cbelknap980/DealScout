@@ -198,6 +198,17 @@ details.fold .body{display:grid;gap:10px;margin-top:12px}
 .srwhen b{font-weight:700;color:var(--head)}
 .sr .note{font-size:13.5px}
 .srside{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:flex-end}
+/* fair-price list (v2.9): a table search's models and prices, read-only, under its row on Searches */
+.srfair{grid-column:1/-1;border-top:1px solid var(--line);padding-top:10px;font-size:14px;min-width:0}
+.srfair summary{cursor:pointer;color:var(--head);font-weight:600}
+.srfair summary span{font-weight:400;color:var(--muted)}
+.srfair .fwrap{overflow-x:auto;margin-top:8px}
+.srfair .note{margin-top:8px}
+table.fair{border-collapse:collapse;width:100%;font-size:14px;min-width:540px}
+table.fair th{text-align:left;font-weight:600;color:var(--muted);font-size:13px;padding:6px 12px 6px 0;border-bottom:1px solid var(--line)}
+table.fair td{padding:7px 12px 7px 0;border-bottom:1px solid var(--line);vertical-align:top}
+table.fair tr:last-child td{border-bottom:0}
+table.fair td.amt{font-family:var(--mono);white-space:nowrap}
 .srfreq{display:flex;gap:8px;align-items:center;font-size:14px;font-weight:600;color:var(--muted)}
 .srfreq select{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:6px 9px}
 .srfreq select:disabled{opacity:.55}
@@ -680,13 +691,14 @@ const SITE_DEFAULTS = {
 const HOW = {cloud:"Read from the cloud", pc:"Read by the Claude app on your PC"};
 /* ---------- shared rules: fallbacks below, overridden by the meta/rules document (numbers + display) ---------- */
 const RULES = {
-  dealPctDefault:15, exceptionalPct:35, exceptionalPrivatePct:25, priceFreshHours:36, connectedHours:36, recheckCheckDays:7, probablyGoneDays:7,
+  dealPctDefault:15, exceptionalPct:35, exceptionalPrivatePct:25, priceFreshHours:36, connectedHours:36, recheckCheckDays:7, probablyGoneDays:7, compGapPct:20,
   defaultMustHave:["fbmarketplace","craigslist","cycletrader","ebay"],
   brandedWords:["rebuilt","salvage","reconstructed","flood","lemon","junk","bonded"]
 };
 let RULES_DOC = null;
+let FAIR = null;  // v2.9: fair-prices.json, the fair-price list the table searches are priced from (read only)
 const TABS = ["listings","searches","sites","checks","how"];
-const PAGE_VERSION = "2.8.1";
+const PAGE_VERSION = "2.9";
 let ARCH = null, archState = "loading";
 const EMPTY = document.getElementById("empty").outerHTML;
 const $ = id => document.getElementById(id);
@@ -954,6 +966,13 @@ function modelMatch(l, s){
   const sp=specsOf(l), have=new Set([...wordsOf(l.title), ...wordsOf(sp.brand), ...wordsOf(sp.model)]);
   return want.some(m=>wordsOf(m).every(w=>have.has(w)));
 }
+/* Fair-price list (v2.9, rules v1.11). A table search (search.priceList) takes its models and fair prices from
+   fair-prices.json, imported from Cameron's CSV in a build chat. ds.py matches each listing to a row and stamps
+   refRow, refPrice, refBasis and refAlt on it (fair_match(), stamp_fair()); the page only reads those stamps and
+   shows the list. refRow "none" means the ad names a listed model but fits no row: outside the search. */
+function isTable(s){ return !!(s && s.priceList) && s.pricing==="per-item"; }
+function fairRows(s){ const pl=String(s?.priceList||"").trim().toLowerCase(), rows=Array.isArray(FAIR?.rows)?FAIR.rows:[]; return pl ? rows.filter(r=>r && typeof r==="object" && String(r.list||"").trim().toLowerCase()===pl) : []; }
+function fairModels(s){ return [...new Set(fairRows(s).map(r=>String(r.ski||r.model||"").trim()).filter(Boolean))]; }
 // The spec limits and named models a listing is outside. An unknown spec never counts against it.
 function specOutside(l, s){
   const kd=kindOf(s), lim=(s && s.specLimits && typeof s.specLimits==="object") ? s.specLimits : {}, can=new Set(kd.limits||[]), out=[];
@@ -965,6 +984,7 @@ function specOutside(l, s){
     if(sp.model){ if(!modelMatch(l, s)) out.push("model"); }
     // Model not stated: a brand none of the named models carry still rules it out.
     else if(sp.brand){ const bw=wordsOf(sp.brand); if(!want.some(m=>{ const mw=new Set(wordsOf(m)); return bw.every(w=>mw.has(w)); })) out.push("model"); } }
+  if(s?.priceList && l.refRow==="none") out.push("row");  // v2.9: fits no row of the search's fair-price list
   return out;
 }
 const rangeTxt = (lo, hi, u) => lo!=null && hi!=null ? (lo===hi ? `${lo}${u}` : `${lo} to ${hi}${u}`) : lo!=null ? `${lo}${u} and up` : `up to ${hi}${u}`;
@@ -972,6 +992,7 @@ const rangeTxt = (lo, hi, u) => lo!=null && hi!=null ? (lo===hi ? `${lo}${u}` : 
 function kindLimitBits(s){
   const kd=kindOf(s), lim=(s?.specLimits && typeof s.specLimits==="object") ? s.specLimits : {}, bits=[];
   if(kd.models && (s.models||[]).length) bits.push(s.models.length<=2 ? s.models.join(", ") : `${s.models.length} named models`);
+  if(isTable(s)){ const fm=fairModels(s); if(fm.length) bits.push(fm.length<=2 ? fm.join(", ") : `${fm.length} models from your fair-price list`); }
   (kd.limits||[]).forEach(k=>{ const d=specDef(kd,k), L=lim[k]; if(!d || L==null) return;
     if(d.type==="number"){ const [lo,hi]=ordered(num(L.min),num(L.max)); if(lo!=null || hi!=null) bits.push(`${d.label.toLowerCase()} ${rangeTxt(lo,hi,d.unit?" "+d.unit:"")}`); }
     else if(Array.isArray(L) && L.length){ const labs=L.map(v=>optLabel(d,v)); bits.push(labs.every(x=>x.toLowerCase().includes(d.label.toLowerCase())) ? labs.join(" or ") : `${d.label.toLowerCase()}: ${labs.join(" or ").toLowerCase()}`); } });
@@ -985,7 +1006,7 @@ function kindLimitBits(s){
    Year and miles also keep it out of the market median (an older bike is a different market); the ceiling and the
    ship rule are about you, not the market, so those listings still count toward it. An unknown year, miles, price
    or distance never puts a listing outside. Exclude words stay with the collector: titles mention them innocently. */
-const OUT_LABEL={year:"year", miles:"miles", price:"over ceiling", ship:"far and doesn't ship", model:"not a named model"};
+const OUT_LABEL={year:"year", miles:"miles", price:"over ceiling", ship:"far and doesn't ship", model:"not a named model", row:"not on your fair-price list"};
 function yearSpan(s){ const [lo,hi]=ordered(num(s.minYear),num(s.maxYear)); return lo!=null&&hi!=null?(lo===hi?`${lo}`:`${lo} to ${hi}`):lo!=null?`${lo} or newer`:hi!=null?`${hi} or older`:""; }
 function itemOutside(l, s){
   const out=[], [lo,hi]=ordered(num(s.minYear),num(s.maxYear)), y=num(l.year), m=num(l.miles), mx=num(s.maxMiles);
@@ -997,6 +1018,7 @@ function itemOutside(l, s){
 function specOutsideText(l, s, k){
   const kd=kindOf(s), d=specDef(kd,k);
   if(k==="model") return `not one of your named models (${(s.models||[]).join(", ")})`;
+  if(k==="row"){ const why=String(l.refBasis||"").replace(/^No fair-price row:\s*/i,"").trim(); return why ? `not on your fair-price list: ${why}` : "not a version on your fair-price list"; }
   if(!d) return k;
   if(d.type==="number"){ const v=specVal(l,d), L=(s.specLimits||{})[k]||{}, [lo,hi]=ordered(num(L.min),num(L.max)), u=d.unit?" "+d.unit:"";
     return lo!=null && v<lo ? `${d.label.toLowerCase()} ${v}${u} is under ${lo}${u}` : `${d.label.toLowerCase()} ${v}${u} is over ${hi}${u}`; }
@@ -1009,7 +1031,7 @@ function outsideText(l, s, sc){
 // Hidden from the open list: outside the search's limits and not marked watching or contacted.
 function outsideHidden(l, sc){ return sc.outside.length>0 && (l.status||"new")==="new"; }
 function marketFor(s){
-  if(s.pricing==="per-item") return {value:null, perItem:true, basis:"each listing against its own model's fair used price"};
+  if(s.pricing==="per-item") return {value:null, perItem:true, basis:s.priceList?"each listing against its row on your fair-price list":"each listing against its own model's fair used price"};
   const set=num(s.marketPrice); if(set) return {value:set, basis:"set by you"};
   const prices=listings.filter(l=>l.searchId===s.id && l.status!=="passed" && !l.gone && !l.pastedOnly && !branded(l) && l.check?.status!=="failed" && num(l.price) && !itemOutside(l,s).length).map(l=>Number(l.price));
   const m=median(prices);
@@ -1070,13 +1092,24 @@ function score(l, s){
   if(!reachable) outside.push("ship");
   const fits = !outside.length;
   const isDeal = live && fits && underMarket && underCeiling && reachable && verified && !brandedTitle && checkPassed && fresh;
-  const lead = live && fits && underMarket && underCeiling && reachable && !brandedTitle && !isDeal && !checkFailed;
+  // v2.9, table searches (same as ds.py score()): while the model year is unknown the listing is priced as the
+  // cheapest version it could be (refPrice) and refAlt holds the dearest. One that would be a deal against refAlt
+  // is a lead, so the photo check can settle the year; it is never a deal until then.
+  const table = isTable(s), alt = table ? num(l.refAlt) : null;
+  const altPct = (alt && cost!=null) ? (alt - cost) / alt : null;
+  const yearGap = altPct!=null && altPct >= thr && !underMarket;
+  const lead = live && fits && (underMarket || yearGap) && underCeiling && reachable && !brandedTitle && !isDeal && !checkFailed;
+  const yearLead = lead && yearGap;
+  // v2.9: a live comp a collector recorded (compPrice) more than RULES.compGapPct from the list's price.
+  const comp = table ? num(l.compPrice) : null, gapPct = num(RULES.compGapPct);
+  const compRaw = (comp && ref) ? (comp - ref) / ref : null;
+  const compGap = (compRaw!=null && gapPct!=null && Math.abs(compRaw) > gapPct/100) ? compRaw : null;
   // What a lead waits on (v2.1, same as ds.py score()): a caution verdict is settled until the price changes
   // after it or it is older than recheckCheckDays; a passed check with an old price only needs a re-open.
   const chkAt = chk.at || "";
   const settled = chk.status==="caution" && hoursSince(chkAt) <= RULES.recheckCheckDays*24 && String(l.priceChangedAt||"") <= chkAt;
   const concern = lead && settled, reconfirm = lead && checkPassed && !fresh, photoWork = lead && !checkPassed && !settled;
-  return {pct, ref, cost, isDeal, lead, concern, reconfirm, photoWork, checkFailed, confirmedAt, needLevel, brandedTitle, underMarket, underCeiling, ceiling, inRadius, radius:r, homeDist, fresh, outside, shipEst, nearFirst:!!kd.nearFirst};
+  return {pct, ref, cost, isDeal, lead, concern, reconfirm, photoWork, checkFailed, confirmedAt, needLevel, brandedTitle, underMarket, underCeiling, ceiling, inRadius, radius:r, homeDist, fresh, outside, shipEst, nearFirst:!!kd.nearFirst, yearLead, alt, compGap};
 }
 function openOf(s){ return listings.filter(l=>{ if(l.searchId!==s.id || l.status==="passed" || l.gone) return false; const sc=score(l,s); return probablyGone(l,s,sc)==null && !outsideHidden(l,sc); }); }
 
@@ -1131,7 +1164,13 @@ function siteStatus(id, sid){
   else if((route=fresh.find(r=>["auth","blocked","error","setup"].includes(r.state)))) reason=route.state;
   else if(routes.length){ reason="stale"; route=[...routes].sort((a,b)=>String(b.at||"").localeCompare(String(a.at||"")))[0]; }
   else { reason="never"; }
-  return {id, name:site(id).name, d, routes, level, reason, route:route||{}};
+  // v2.9: a search turned on (or created) less than a connection window ago, with nothing read for it since, is
+  // waiting on its first runs. Its sites read "not checked yet" instead of "not connected", and the Listings
+  // notice leaves them out, so a new search doesn't open with a "needs you" warning that isn't true.
+  const s=sid ? searches.find(x=>x.id===sid) : null, since=s ? String(s.activeSince||s.createdAt||"") : "";
+  const pending=level==="down" && (reason==="stale" || reason==="never") && !!since && hoursSince(since)<=win && routes.every(r=>String(r.at||"")<since);
+  if(pending){ reason="never"; route=null; }
+  return {id, name:site(id).name, d, routes, level, reason, route:route||{}, pending};
 }
 function levelOf(st){ return st.reason==="never" ? LEVEL.never : LEVEL[st.level]; }
 function fixText(st){
@@ -1176,7 +1215,7 @@ function renderConnBar(){
   if(!healthLoaded || tab!=="listings"){ bar.hidden=true; return; }
   // Each must-have site is judged for each search in scope; a site counts once, at its worst.
   const worst=new Map(), rank={down:0, partial:1, ok:2};
-  scopeSearches().filter(isOn).forEach(s=>mustFor(s).forEach(id=>{ const x=siteStatus(id, s.id), w=worst.get(id); if(!w || rank[x.level]<rank[w.level]) worst.set(id, x); }));
+  scopeSearches().filter(isOn).forEach(s=>mustFor(s).forEach(id=>{ const x=siteStatus(id, s.id), w=worst.get(id); if(x.pending) return; if(!w || rank[x.level]<rank[w.level]) worst.set(id, x); }));
   const must=[...worst.values()];
   const down=must.filter(x=>x.level==="down"), part=must.filter(x=>x.level==="partial");
   if(!down.length && !part.length){ bar.hidden=true; return; }
@@ -1200,10 +1239,10 @@ function renderSites(){
     const ids=s.sources||[]; const mustIds=mustFor(s);
     const order=[...mustIds, ...ids.filter(id=>!mustIds.includes(id))];
     const st=order.map(id=>({...siteStatus(id, s.id), must:mustIds.includes(id), meta:site(id)}));
-    const mustSt=st.filter(x=>x.must), okM=mustSt.filter(x=>x.level==="ok").length, downM=mustSt.filter(x=>x.level==="down").length, partM=mustSt.filter(x=>x.level==="partial");
+    const mustSt=st.filter(x=>x.must), okM=mustSt.filter(x=>x.level==="ok").length, downM=mustSt.filter(x=>x.level==="down" && !x.pending).length, pendM=mustSt.filter(x=>x.pending).length, partM=mustSt.filter(x=>x.level==="partial");
     $("sitesEyebrow").textContent=`Sites · ${s.name}`;
     $("sitesHead").textContent = !isOn(s) ? `${s.name} is off, so its sites aren't being read.` : !ids.length ? `No sites picked yet for ${s.name}.`
-      : downM ? `${downM} must-have site${downM===1?"":"s"} not connected for ${s.name}.` : partM.length ? `All ${mustSt.length} must-have sites connected for ${s.name}; ${partM.map(x=>x.name).join(", ")} only partly.` : `All ${mustSt.length} must-have sites connected for ${s.name}.`;
+      : downM ? `${downM} must-have site${downM===1?"":"s"} not connected for ${s.name}.` : pendM ? `${s.name} is waiting on its first runs: ${pendM} must-have site${pendM===1?" hasn't":"s haven't"} been read for it yet.` : partM.length ? `All ${mustSt.length} must-have sites connected for ${s.name}; ${partM.map(x=>x.name).join(", ")} only partly.` : `All ${mustSt.length} must-have sites connected for ${s.name}.`;
     $("sitesLead").textContent = (s.siteNotes ? s.siteNotes+" " : "") + "Each search reads its own sites. The collector picks them when a search starts and updates the list as sites come and go.";
     $("siteCards").innerHTML = st.map(x=>{
       const [label,cls]=levelOf(x); const r=x.route, fix=fixText(x);
@@ -1235,7 +1274,7 @@ const CHECKS_HTML = $("checkCards").innerHTML;
 function applyRulesDoc(doc){
   RULES_DOC = (doc && typeof doc==="object") ? doc : null;
   const n = RULES_DOC?.numbers || {};
-  ["dealPctDefault","exceptionalPct","exceptionalPrivatePct","priceFreshHours","connectedHours","recheckCheckDays","probablyGoneDays"].forEach(k=>{ const v=num(n[k]); if(v!=null) RULES[k]=v; });
+  ["dealPctDefault","exceptionalPct","exceptionalPrivatePct","priceFreshHours","connectedHours","recheckCheckDays","probablyGoneDays","compGapPct"].forEach(k=>{ const v=num(n[k]); if(v!=null) RULES[k]=v; });
   if(Array.isArray(n.defaultMustHave) && n.defaultMustHave.length) RULES.defaultMustHave = n.defaultMustHave.map(String);
   if(Array.isArray(n.brandedWords) && n.brandedWords.length){ try{ BRANDED = brandedRe(n.brandedWords); RULES.brandedWords = n.brandedWords.map(String); }catch(e){} }
   const k = RULES_DOC?.kinds;
@@ -1257,14 +1296,28 @@ function renderRules(){
     : CHECKS_HTML;
   const rv=$("rulesVer");
   if(RULES_DOC){
-    const d=new Date(RULES_DOC.updatedAt||"");
+    const d=dayDate(RULES_DOC.updatedAt);
     rv.textContent=`Rules v${RULES_DOC.version||"?"}${isNaN(d)?"":", updated "+d.toLocaleDateString("en-US",{month:"short",day:"numeric"})}`;
     rv.hidden=false;
   } else rv.hidden=true;
 }
 
 /* ---------- Searches (v2.7): turn each search on or off and pick how often it runs ---------- */
-const srBusy = new Set();
+const srBusy = new Set(), fairOpen = new Set();
+// v2.9: a table search's fair-price list, read-only. Deal at = the search's deal percent off the fair price.
+function fairHtml(s){
+  if(!isTable(s)) return "";
+  const rows=fairRows(s), thr=num(s.dealPct)??RULES.dealPctDefault, id=esc(s.id);
+  if(!rows.length) return `<div class="srfair"><span class="away">This search is priced from your fair-price list, but the list has no rows for it${FAIR?"":" (the list hasn't loaded)"}. Its listings stay unpriced until it does.</span></div>`;
+  const prices=rows.map(r=>num(r.fair_used_with_bindings_usd)).filter(v=>v!=null), lo=Math.min(...prices), hi=Math.max(...prices);
+  const body=rows.map(r=>{ const f=num(r.fair_used_with_bindings_usd);
+    return `<tr><td><strong>${esc(r.ski||r.model||"")}</strong></td><td>${esc(r.version||"")}</td><td>${esc(r.model_years||"")}</td><td>${esc(String(r.match_lengths_cm||"").replace(/\s*[;,]\s*/g,", "))}</td><td class="amt">${f!=null?money(f):"none"}</td><td class="amt">${f!=null?money(Math.floor(f*(1-thr/100))):""}</td></tr>`; }).join("");
+  return `<details class="srfair" data-fair="${id}"${fairOpen.has(s.id)?" open":""}>
+    <summary>Fair prices <span>· ${rows.length} version${rows.length===1?"":"s"} of ${fairModels(s).length} model${fairModels(s).length===1?"":"s"}${prices.length?` · ${lo===hi?money(lo):`${money(lo)} to ${money(hi)}`}`:""}</span></summary>
+    <div class="fwrap"><table class="fair"><thead><tr><th>Ski</th><th>Version</th><th>Model years</th><th>Lengths (cm)</th><th>Fair used</th><th>Deal at or under</th></tr></thead><tbody>${body}</tbody></table></div>
+    <p class="note">Used with bindings. A deal is ${thr}% or more under the fair price, shipping counted. Only these models, versions and lengths belong in this search; anything else it finds goes to Outside search. Prices come from your list${FAIR?.source?` (${esc(FAIR.source)})`:""}: send an updated one in the build chat to change them.</p>
+  </details>`;
+}
 function renderSearches(){
   const on=searches.filter(isOn).length, n=searches.length;
   $("srHead").textContent = !searchesLoaded ? "Loading your searches…" : !n ? "No searches yet." : on===n ? (n===1?"Your search is on.":`All ${n} searches are on.`) : !on ? "Every search is off." : `${on} of ${n} searches on.`;
@@ -1283,6 +1336,7 @@ function renderSearches(){
         <label class="srfreq">How often <select data-freq="${esc(s.id)}"${dis?" disabled":""} aria-label="How often ${esc(s.name)} runs">${choices.map(c=>`<option value="${c}"${c===everyDays(s)?" selected":""}>${esc(everyText(c))}</option>`).join("")}</select></label>
         <button type="button" class="linkbtn" data-goto="${esc(s.id)}">Listings</button>${canWrite?`<button type="button" class="linkbtn" data-edit="${esc(s.id)}">Edit</button>`:""}
       </div>
+      ${fairHtml(s)}
     </div>`; }).join("") || (searchesLoaded?`<div class="empty"><strong>No saved searches yet.</strong><br>Start one with + New search.</div>`:"");
   $("srNew").hidden=!canWrite;
   $("srNote").textContent = `A day here runs from ${((SCHED.dayStartHour??17)%12)||12} ${(SCHED.dayStartHour??17)<12?"am":"pm"} to ${((SCHED.dayStartHour??17)%12)||12} ${(SCHED.dayStartHour??17)<12?"am":"pm"}, Denver time, so "every day" means one cloud pass and one PC pass each evening. Every run checks in here when it ends, even one that finds nothing due; a run more than ${BEAT_GRACE_H} hours old with no check-in counts as missed.`;
@@ -1313,6 +1367,8 @@ $("srList").addEventListener("click",e=>{
   const ed=e.target.closest("[data-edit]"); if(ed){ const s=searches.find(x=>x.id===ed.dataset.edit); if(s) openEditor(s); }
 });
 $("srList").addEventListener("change",e=>{ const f=e.target.closest("[data-freq]"); if(f) setSearchEvery(f.dataset.freq, Number(f.value), f); });
+// The fair-price list stays open across the page's refreshes (toggle doesn't bubble, so it is caught on the way down).
+$("srList").addEventListener("toggle",e=>{ const d=e.target; if(d && d.dataset && d.dataset.fair!=null){ if(d.open) fairOpen.add(d.dataset.fair); else fairOpen.delete(d.dataset.fair); } }, true);
 $("srNew").onclick=()=>{ openPanel="new"; setTab("listings"); setTimeout(()=>$("quickText").focus(),50); };
 
 /* ---------- Checks ---------- */
@@ -1594,7 +1650,7 @@ function dealCard(r){
   return `<a class="dcard${u&&/^https:\/\//.test(u)?"":" noimg"}" href="${esc(l.url||"#")}" target="_blank" rel="noopener" title="${esc(l.check?.summary?"Checked: "+l.check.summary:"")}">
     ${u&&/^https:\/\//.test(u)?`<img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentNode.classList.add('noimg');this.remove()">`:""}
     <div class="dbody"><div class="dtop"><span class="amt">${money(l.price)}</span><span class="pill deal">${Math.round(sc.pct*100)}% under</span>${num(l.shipCost)?`<span class="note">+ ${money(l.shipCost)} ship</span>`:sc.shipEst?`<span class="note">+ ${money(sc.shipEst)} ship (est.)</span>`:""}</div>
-    <h3>${esc(l.title)}</h3><div class="note">${esc(where)}${s.pricing==="per-item"&&l.refPrice?` · fair used ${money(l.refPrice)}`:""}</div>
+    <h3>${esc(l.title)}</h3><div class="note">${esc(where)}${s.pricing==="per-item"&&l.refPrice?` · fair used ${money(l.refPrice)}`:""}${sc.compGap!=null?` · comps differ (${money(l.compPrice)})`:""}</div>
     <div class="note">Price confirmed on the ad ${esc(ago(sc.confirmedAt))}</div></div></a>`;
 }
 function renderStrip(rows){
@@ -1620,11 +1676,16 @@ function rowHtml({l,s,sc,d,ds,st,pg,bid}){
   let pill="";
   if(bid) pill=`<span class="pill over" title="An auction's current bid, not a final price">auction bid</span>`;
   else if(sc.pct!=null){ const p=Math.round(sc.pct*100), cls=sc.isDeal?"deal":(sc.pct>0?"near":"over"); pill=`<span class="pill ${cls}">${p>0?`${p}% under`:p<0?`${-p}% over`:"at market"}</span>`; }
+  else if(isTable(s)) pill=l.refRow==="none"?"":`<span class="pill over" title="The ad doesn't name a model on your fair-price list, so it has no fair price yet">not priced</span>`;
   else if(s.pricing==="per-item") pill=`<span class="pill over">fair price pending</span>`;
   // Outside the search's own limits (v2.5): says which limit, in place of the old "over your ceiling" note.
   const outTxt=!off && sc.outside.length ? outsideText(l,s,sc) : "";
   const outPill=outTxt?`<span class="pill over" title="${esc(outTxt)}">outside search</span>`:"";
   const outNote=outTxt?`<span class="away">outside this search: ${esc(outTxt)}</span>`:"";
+  // v2.9 table searches: the model year isn't known yet (priced as the cheaper version), and a live comp far from the list's price.
+  const yearPill=(!off && sc.alt!=null)?`<span class="pill unv" title="${esc(`The ad doesn't say the model year, so it is priced as the older version (${money(l.refPrice)}). The newer version's fair price is ${money(sc.alt)}.${sc.yearLead?" At that price this would be a deal, so the photo check settles the year first.":""}`)}">year unknown</span>`:"";
+  const compPill=(!off && sc.compGap!=null)?`<span class="pill unv" title="${esc(`A comparable for sale now is ${money(l.compPrice)}${l.compBasis?` (${l.compBasis})`:""}, ${Math.round(Math.abs(sc.compGap)*100)}% ${sc.compGap>0?"above":"below"} your list's ${money(sc.ref)}. The list price may need a look.`)}">comps differ</span>`:"";
+  const yearNote=(!off && sc.yearLead)?`<span class="away">a deal only if it is the newer version (fair ${money(sc.alt)}): ${sc.concern?"the ad and photos don't show the year, so ask the seller":"the year is being checked"}</span>`:"";
   const radiusNote=(sc.isDeal && sc.radius!=null && s.zip)?(sc.inRadius?`<span class="flag">near you</span>`:(sc.homeDist==null?`<span class="away">location unknown</span>`:`<span class="away">outside your ${Number(sc.radius).toLocaleString("en-US")} mi</span>`)):"";
   const unv=l.gone?`<span class="pill over">gone</span>`:pg!=null?`<span class="pill over" title="Nothing has shown this ad for ${pg} days though its site was read fine. It comes back if it shows up again.">probably gone</span>`:(l.verified===false?`<span class="pill unv">unverified</span>`:"");
   const tb=branded(l)?`<span class="pill unv">${esc(l.titleStatus||"branded")} title</span>`:"";
@@ -1645,13 +1706,13 @@ function rowHtml({l,s,sc,d,ds,st,pg,bid}){
   const kd=kindOf(s), sp=specsOf(l), bt=specDef(kd,"bindingType");
   const specTxt=!specDefs(kd).length?"":(sp.waistMm!=null?`<span title="${sp.waistFrom==="model name"?"Read off the model name; the collector confirms it from the ad or the maker's spec":sp.waistFrom==="spec"?"The maker's published width for this model":"From the ad"}">${sp.waistFrom==="model name"?"≈":""}${esc(sp.waistMm)} mm underfoot</span>`:"")
     + (sp.bindingType&&bt?`<span>${esc(optLabel(bt,sp.bindingType))} bindings</span>`:sp.bindings==="none"?`<span>flat, no bindings</span>`:"");
-  const lead=off?"":ds==="deal"?'<span class="flag">Deal · </span>':ds==="concern"?'<span class="away">Has concerns · </span>':ds==="checking"?'<span class="away">Being checked · </span>':ds==="failed"?'<span style="color:var(--bad);font-weight:600">Likely not legit · </span>':outTxt?'<span class="away">Outside search · </span>':"";
+  const lead=off?"":ds==="deal"?'<span class="flag">Deal · </span>':ds==="concern"?'<span class="away">Has concerns · </span>':ds==="checking"?`<span class="away">${sc.yearLead?"Year being checked":"Being checked"} · </span>`:ds==="failed"?'<span style="color:var(--bad);font-weight:600">Likely not legit · </span>':outTxt?'<span class="away">Outside search · </span>':"";
   const acts=`<div class="acts" role="group" aria-label="Mark this listing">${[["watching","Watch","Watching"],["contacted","Contacted","Contacted"],["passed","Pass","Passed"]].map(([v,t,on])=>`<button type="button" class="act${v==="passed"?" pass":""}" data-id="${esc(l.id)}" data-v="${v}" aria-pressed="${l.status===v}"${canWrite?"":" disabled"}>${l.status===v?on:t}</button>`).join("")}</div>`;
   return `<article class="row${(st==="passed"||st==="outside"||off)?" passed":""}">
     <div class="price"><span class="amt">${money(l.price)}</span>${wasHtml}${off?"":pill}</div>
     <div class="title">${lead}${l.url?`<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.title)}</a>`:esc(l.title)}</div>
     ${acts}
-    <div class="meta">${photos}${unv}${outPill}${tb}${ckLabel}${isAll()?`<span>${esc(s.name)}</span>`:""}<span>${esc(site(l.source).name)}</span>${l.miles?`<span class="num">${miles(l.miles)}</span>`:""}<span>${esc(l.location||"")}</span>${distTxt}${specTxt}${ship}<span>${esc(l.seller||"")}${l.sellerType?` (${esc(l.sellerType)})`:""}</span>${ref}${change}<span>found ${esc(ago(l.foundAt))}</span>${freshTxt}${outNote}${radiusNote}${lnote}${ckNote}</div>
+    <div class="meta">${photos}${unv}${outPill}${yearPill}${compPill}${tb}${ckLabel}${isAll()?`<span>${esc(s.name)}</span>`:""}<span>${esc(site(l.source).name)}</span>${l.miles?`<span class="num">${miles(l.miles)}</span>`:""}<span>${esc(l.location||"")}</span>${distTxt}${specTxt}${ship}<span>${esc(l.seller||"")}${l.sellerType?` (${esc(l.sellerType)})`:""}</span>${ref}${change}<span>found ${esc(ago(l.foundAt))}</span>${freshTxt}${outNote}${yearNote}${radiusNote}${lnote}${ckNote}</div>
   </article>`;
 }
 
@@ -1681,7 +1742,7 @@ function renderSummary(s){
   const yearsRow=(!specDefs(kd).length || s.minYear || s.maxYear || s.maxMiles) ? `<dt>Years / miles</dt><dd>${yrs} / ${s.maxMiles?miles(s.maxMiles):"any"}</dd>` : "";
   const kindRow=`<dt>Kind</dt><dd>${esc(kd.label||"Something else")}</dd>${specDefs(kd).length?`<dt>Limits</dt><dd>${kb.length?esc(kb.join("; ")):"none: every length, width and binding"}</dd>`:""}`;
   const shipTxt=kd.shipEstimate?` (${money(kd.shipEstimate)} estimated when the ad doesn't show it)`:"";
-  const rule = s.pricing==="per-item" ? `${thr}% under each model's fair used price` : m.value ? `${thr}% under ${money(m.value)} (${esc(m.basis)}), so ${money(m.value*(1-thr/100))} or less` : `${thr}% under the median, once listings come in`;
+  const rule = isTable(s) ? `${thr}% under each ski's fair used price on your fair-price list (see Searches)` : s.pricing==="per-item" ? `${thr}% under each model's fair used price` : m.value ? `${thr}% under ${money(m.value)} (${esc(m.basis)}), so ${money(m.value*(1-thr/100))} or less` : `${thr}% under the median, once listings come in`;
   el.hidden=false;
   el.innerHTML=`<div class="block-head"><div><span class="section-label">${esc(s.category||"Search")}${isOn(s)?"":" · off"}</span><h2 class="block-title">${esc(s.name)}</h2></div>${canWrite?`<button class="btn" id="editSearch" type="button">Edit search</button>`:""}</div>
     <div class="cols">
@@ -1804,7 +1865,9 @@ function setArch(doc){
   if(s===archJson) return;
   archJson = s; ARCH = ok ? doc : null; archRev++;
 }
-function monD(iso){ const d=new Date(iso||""); return isNaN(d) ? "" : d.toLocaleDateString("en-US",{month:"short",day:"numeric"}); }
+// A date with no time ("2026-12-17") is that calendar day, not midnight UTC, which reads as the day before in Denver.
+function dayDate(iso){ const s=String(iso||""); return new Date(/^\d{4}-\d{2}-\d{2}$/.test(s) ? s+"T12:00:00" : s); }
+function monD(iso){ const d=dayDate(iso); return isNaN(d) ? "" : d.toLocaleDateString("en-US",{month:"short",day:"numeric"}); }
 const hwArr = v => Array.isArray(v) ? v.map(x=>String(x??"")).filter(Boolean) : [];
 function hwPrep(){
   const cols = ARCH.columns.filter(c=>c&&c.id!=null).map(c=>({id:String(c.id), label:String(c.label??c.id)}));
@@ -2155,7 +2218,9 @@ function renderKindFields(k, v){
   $("e_minYear").closest("label").hidden=!showY; $("e_maxYear").closest("label").hidden=!showY; $("e_maxMiles").closest("label").hidden=!showM;
   $("e_vlimits").hidden=!showY && !showM;
   let h="";
-  if(kd.models) h+=`<label class="f">Models you want<span class="hint">One per line, brand first, like Blizzard Brahma 88. Blank keeps every model. Named, the search keeps only these and the collector searches each one by name.</span><textarea id="e_models" rows="3" placeholder="Blizzard Brahma 88&#10;Nordica Enforcer 94">${esc((Array.isArray(v?.models)?v.models:[]).join("\n"))}</textarea></label>`;
+  const tRows=(v && isTable(v) && kindKey(v)===k) ? fairRows(v) : null;
+  if(kd.models && tRows) h+=`<div class="limset"><span class="limh">Models<span class="hint">From your fair-price list. Send an updated list in the build chat to change them.</span></span><p class="note" id="e_tmodels">${tRows.length?esc(fairModels(v).join(", "))+` (${tRows.length} versions; prices are on the Searches tab)`:"The list has no rows for this search yet."}</p></div>`;
+  else if(kd.models) h+=`<label class="f">Models you want<span class="hint">One per line, brand first, like Blizzard Brahma 88. Blank keeps every model. Named, the search keeps only these and the collector searches each one by name.</span><textarea id="e_models" rows="3" placeholder="Blizzard Brahma 88&#10;Nordica Enforcer 94">${esc((Array.isArray(v?.models)?v.models:[]).join("\n"))}</textarea></label>`;
   const defs=(kd.limits||[]).map(key=>specDef(kd,key)).filter(Boolean);
   const numsD=defs.filter(d=>d.type==="number");
   // One row per range (from | to), so length and underfoot each read as a pair.
@@ -2256,7 +2321,7 @@ $("e_delete").onclick=async()=>{
     $("status").textContent=`${on===searches.length?searches.length:`${on} of ${searches.length}`} search${searches.length===1?"":"es"} on · ${listings.length} listing${listings.length===1?"":"s"} · ${deals} deal${deals===1?"":"s"}`; } };
   // Once data has loaded, a failed 60-second refresh keeps what's on screen; the next good refresh clears this line.
   const fail=e=>{ clearTimeout(timer); $("status").textContent=e?.code==="revoked"?"Access to this page's data ended.":(got.s&&got.l)?"Couldn't refresh just now. Showing what loaded; it tries again in a minute.":"Couldn't load your data. Reload the page to try again."; };
-  db.collection("meta").onSnapshot(snap=>{ const d=snap.docs.find(x=>x.id==="rules"); applyRulesDoc(d?d.data():null); const a=snap.docs.find(x=>x.id==="architecture"); try{ setArch(a?a.data():null); }catch(e){ ARCH=null; archState="missing"; } refreshMarkets(); render(); }, ()=>{ ARCH=null; archState="missing"; if(tab==="how") render(); });
+  db.collection("meta").onSnapshot(snap=>{ const d=snap.docs.find(x=>x.id==="rules"); applyRulesDoc(d?d.data():null); const fp=snap.docs.find(x=>x.id==="fairPrices"); FAIR=fp?fp.data():null; const a=snap.docs.find(x=>x.id==="architecture"); try{ setArch(a?a.data():null); }catch(e){ ARCH=null; archState="missing"; } refreshMarkets(); render(); }, ()=>{ ARCH=null; archState="missing"; if(tab==="how") render(); });
   db.collection("searches").onSnapshot(snap=>{ searches=snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>String(a.createdAt||"").localeCompare(String(b.createdAt||""))); if(!snap.metadata.fromCache){ got.s=true; searchesLoaded=true; } done(); render(); }, fail);
   db.collection("listings").onSnapshot(snap=>{ listings=snap.docs.map(d=>({id:d.id,...d.data()})); if(!snap.metadata.fromCache) got.l=true; done(); render(); }, fail);
   db.collection("runs").orderBy("at","desc").limit(300).onSnapshot(snap=>{ runs=snap.docs.map(d=>({id:d.id,...d.data()})); render(); }, ()=>{});

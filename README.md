@@ -1,6 +1,6 @@
 # Deal Scout
 
-Cameron's deal finder. He saves a search for an item (a Triumph Daytona 675R, used skis), and two collectors scan classified sites across the US, read every ad, check that the ad is real and the price current, and only call something a deal when it is clearly under market. Deals arrive by email; everything shows on the page.
+Cameron's deal finder. He saves a search for an item (a Triumph Daytona 675R, the skis on his fair-price list), and two collectors scan classified sites across the US, read every ad, check that the ad is real and the price current, and only call something a deal when it is clearly under market. Deals arrive by email; everything shows on the page.
 
 - Page: https://cbelknap980.github.io/DealScout/
 - Data: a separate private repo (`cbelknap980/dealscout-data`). This repo holds code only: no listings, searches, email addresses or tokens.
@@ -12,8 +12,9 @@ Cameron's deal finder. He saves a search for an item (a Triumph Daytona 675R, us
 | Page | `index.html`, `js/github-db.js` | GitHub Pages site. Reads the data repo with a fine-grained GitHub token pasted once per device; re-scores every listing in the browser; writes only `searches.json`, `pasted.json` and `status.json`. The Searches tab turns each search on or off and sets how often it runs, and shows each collector's last run; a line under the header on every tab says when each collector last ran. |
 | Cloud collector | `collectors/cloud.md` | Scheduled Claude task; fires at 12:06 and 6:06 am/pm MT and works only the searches that are on and due (an every-day search runs at 6:06 pm). Reads cloud-readable sites with web fetch, makes site plans, reads each ad, marks deal-priced ads for a photo check. Never emails. |
 | PC collector | `collectors/pc.md` | Scheduled Claude task, once daily at 8:36 pm MT, with Cameron's PC linked, for the searches that are on and due. Reads Facebook Marketplace, Cycle Trader, eBay, nationwide Craigslist and Powder7 in the Claude app's browser, reviews the photos of every deal-priced ad, sends deal emails. |
-| Data helper | `tools/ds.py` | The only way collectors read and change the data. Records each change and, on push, replays them onto the newest copy if the other collector pushed first. `ds.py due` lists the searches due this run; `ds.py beat` checks the collector in at the end of every run, even one with nothing due. Python 3 standard library only. |
+| Data helper | `tools/ds.py` | The only way collectors read and change the data. Records each change and, on push, replays them onto the newest copy if the other collector pushed first. `ds.py due` lists the searches due this run; `ds.py beat` checks the collector in at the end of every run, even one with nothing due. For the fair-price ski searches it matches every listing to a row of the list and stamps the fair price on it; `ds.py match "<title>"` says which search and row a result card lands in. Python 3 standard library only. |
 | Rules | `dealscout-data/rules.json` | Thresholds, check rules and wording, and the item kinds (Vehicle, Skis, Something else) with each kind's fields and filters, read by both collectors and the page. Change a rule there, once. |
+| Fair-price list | `dealscout-data/fair-prices.json` | Cameron's fair used prices for the skis he wants: one row per model and model-year group, with lengths, search keywords and the words that mark a sibling model. A search with `priceList` (Powder, Carvers, Playful) takes its models and prices from it. Imported from his CSV by a build chat with `ds.py prices import`; collectors and the page only read it. |
 | Map | `architecture.json` | The page's "How it works" tab, searchable. |
 | Geo | `geo.json` | ZIP and city coordinates for distances from home. |
 
@@ -33,13 +34,18 @@ To use the data helper against a local clone of the data repo:
 
 ```
 python3 tools/ds.py --data ../dealscout-data summary
-python3 tools/ds.py --data ../dealscout-data score used-skis
+python3 tools/ds.py --data ../dealscout-data score powder
+python3 tools/ds.py --data ../dealscout-data prices
+python3 tools/ds.py --data ../dealscout-data match "Line Blade 176 w/ Marker Griffon"
 ```
 
 `ds.py specs [<searchId>]` re-reads ski specs (brand, model, length, underfoot, bindings) from stored titles and notes, without touching what a collector recorded.
 
+`ds.py prices` prints the fair-price list by search with the combined search queries, `ds.py match` is a dry run for one title (or `match -` for a list of titles on standard input) and changes nothing, and `ds.py prices import <csv> [--dry]` replaces the list from Cameron's CSV: it lists every price change, refuses a file with a missing column, price, model year or length, and re-prices the stored listings. Only a build chat runs the import.
+
 ## History
 
+- v2.9 (Dec 16, 2026): ski searches from Cameron's fair-price list. Three searches (Powder, Carvers, Playful) take their models, versions, lengths and fair used prices from `fair-prices.json` in the data repo, imported from his CSV. ds.py matches each listing to a row (keywords as whole phrases, sibling-model and rental-build exclusions, length, model year, including titles like "Line Blade 176" and "MY26") and stamps the fair price; a pair that fits no row goes to Outside search. A ski whose model year isn't known is priced as the older version and shown as year unknown, and the PC photo check settles the year before it can be a deal. Collectors search by the list's keywords with one combined read per site, eBay inside its Skis category, and record a live comp on deal-priced listings; a comp more than 20% from the list's price is flagged. The page shows the list under each search on Searches. The old Used skis listings moved to `archive/` in the data repo (rules v1.11).
 - v2.8.1 (Nov 26, 2026): a collector that has never checked in counts its scheduled runs since check-ins went live (Nov 25, 12 pm MT) as missed, instead of showing "hasn't checked in yet" forever. The PC's first run after v2.8 didn't happen because the PC wasn't connected.
 - v2.8 (Nov 25, 2026): collector check-ins. Every collector run ends with `ds.py beat`, which writes the collector's last run and result to `heartbeat.json` in the data repo, even when nothing was due, and a save partway through a run checks in as running. The page shows a line under the header on every tab ("Cloud ran 3 h ago, nothing due · PC ran 13 h ago, nothing due") and a Collector runs block on Searches, and flags a scheduled run with no check-in 3 hours later as missed (rules v1.10).
 - v2.6 (Nov 20, 2026): item kinds. Each search is a Vehicle, Skis or Something else search, and the kind sets the editor fields, the sidebar filters and what the collectors record. Ski searches filter and limit by brand, model, length, underfoot and bindings, rank pickup listings ahead of ship-in ones, and price ship-in skis with no shipping shown at a $40 estimate (rules v1.7).
