@@ -1,7 +1,7 @@
 {
  "title": "Two collectors and the page share one private data repo and one rules record",
- "version": "2.11",
- "builtFrom": "index.html + js/github-db.js, collectors/cloud.md and pc.md, tools/ds.py, rules.json v1.13 and fair-prices.json, as of Dec 17",
+ "version": "2.12",
+ "builtFrom": "index.html + js/github-db.js, manifest.webmanifest, collectors/cloud.md and pc.md, tools/ds.py, rules.json v1.14 and fair-prices.json, as of Dec 17",
  "updatedAt": "2026-12-17",
  "columns": [
   {
@@ -116,9 +116,9 @@
    "order": 4,
    "kind": "input",
    "name": "Cameron",
-   "summary": "Quick search, search editor, Searches tab (on or off, how often, Run now), paste box, listing status, fair-price list",
-   "does": "Cameron adds or edits searches, pastes links from anywhere, and marks listings watching, contacted or passed. The page saves each of these straight to the data repo with his GitHub token. Each search has a kind (Vehicle, Skis or Something else), picked in the quick box or the editor, and the kind decides which fields the editor shows. The editor's limits decide which listings belong in the search, on every device: year range, max miles, price ceiling and ship rule, and for skis the wanted models, length, underfoot and bindings. On the Searches tab he turns each search on or off and picks how often it runs (every day, every 2 or 3 days, once a week); turning one on starts it at the next collector run, and a search that is off keeps its listings but nothing is read, refreshed, checked or emailed for it. His fair-price list (a spreadsheet of the ski models he wants, their versions, model years, lengths and fair used prices with bindings) reaches the app through a build chat: he sends an updated CSV, the chat imports it with ds.py, re-runs the test titles and shows the price changes first. The page shows the list but never changes it. Run now on a search (v2.10) asks for an extra pass: the search is due at the next cloud run even when its schedule says it isn't, at most once every 3 hours, and at the PC's next run if that comes within 24 hours. The page can't start a collector, so a run sooner than the next scheduled one is started by saying \"run now\" in the Deal Scout chat.",
-   "code": "index.html: parseQuick(), parseSkiQuick(), guessKind(), openEditor(), renderKindFields(), parseLine(), status select in renderList(), renderSearches(), setSearchOn(), setSearchEvery()",
+   "summary": "Quick search, search editor, Searches tab (on or off, how often, Run now), paste box, listing marks and contact tracker, fair-price list",
+   "does": "Cameron adds or edits searches, pastes links from anywhere, and marks listings watching, contacted or passed. The page saves each of these straight to the data repo with his GitHub token. Each search has a kind (Vehicle, Skis or Something else), picked in the quick box or the editor, and the kind decides which fields the editor shows. The editor's limits decide which listings belong in the search, on every device: year range, max miles, price ceiling and ship rule, and for skis the wanted models, length, underfoot and bindings. On the Searches tab he turns each search on or off and picks how often it runs (every day, every 2 or 3 days, once a week); turning one on starts it at the next collector run, and a search that is off keeps its listings but nothing is read, refreshed, checked or emailed for it. His fair-price list (a spreadsheet of the ski models he wants, their versions, model years, lengths and fair used prices with bindings) reaches the app through a build chat: he sends an updated CSV, the chat imports it with ds.py, re-runs the test titles and shows the price changes first. The page shows the list but never changes it. Run now on a search (v2.10) asks for an extra pass: the search is due at the next cloud run even when its schedule says it isn't, at most once every 3 hours, and at the PC's next run if that comes within 24 hours. The page can't start a collector, so a run sooner than the next scheduled one is started by saying \"run now\" in the Deal Scout chat. Since v2.12 marking a listing Contacted also records when, sets a follow-up two days out, and lets him record Replied or No reply, a note, and how it ended (Bought or Dead, which close it like Pass); all of it is saved to status.json beside the status.",
+   "code": "index.html: parseQuick(), parseSkiQuick(), guessKind(), openEditor(), renderKindFields(), parseLine(), actsHtml(), trackHtml(), saveMark() (listing marks and tracker), renderSearches(), setSearchOn(), setSearchEvery()",
    "reads": [],
    "writes": [
     "searches.json",
@@ -155,7 +155,14 @@
     "run now",
     "manual run",
     "force",
-    "pull"
+    "pull",
+    "contacted",
+    "follow-up",
+    "replied",
+    "bought",
+    "dead",
+    "note",
+    "tracker"
    ],
    "live": {
     "type": "searches"
@@ -168,7 +175,7 @@
    "kind": "job",
    "name": "Cloud collector",
    "summary": "Fires 12:06 and 6:06 am/pm MT and works only the searches that are on and due (an every-day search runs at 6:06 pm), Opus 5.5, web fetch and web search, never emails",
-   "does": "A scheduled task that clones both repos, reads rules.json, and works out which searches are due this run (on, and due by how often Cameron set them to run; ds due). It does nothing for the rest, and a run with nothing due stops right away. For each due search it reads every cloud site, opening refused pages through a web-search result first and flagging a site for the PC after 3 refused runs; sets up quick searches, site plans and what-to-verify notes; reads each ad (check 1); for a table search (one priced from the fair-price list) searches by the list's keywords, files every result card with ds.py match and stores only the ones that fit a row; records a live comp price on up to 5 deal-priced table listings a run; marks deal-priced ads \"Waiting for the PC photo check\"; refreshes prices; writes its own cloud route on each site it read and one run record per due search; ends every run, even one with nothing due, with a check-in (ds.py beat) that the page shows; pushes through ds.py. Pasted links are read whatever their search's schedule.",
+   "does": "A scheduled task that clones both repos, reads rules.json, and works out which searches are due this run (on, and due by how often Cameron set them to run; ds due). It does nothing for the rest, and a run with nothing due stops right away. For each due search it reads every cloud site, opening refused pages through a web-search result first and flagging a site for the PC after 3 refused runs; sets up quick searches, site plans and what-to-verify notes; reads each ad (check 1); for a table search (one priced from the fair-price list) searches by the list's keywords, files every result card with ds.py match and stores only the ones that fit a row; records a live comp price on up to 5 deal-priced table listings a run; marks deal-priced ads \"Waiting for the PC photo check\"; refreshes prices; writes its own cloud route on each site it read and one run record per due search; ends every run, even one with nothing due, with a check-in (ds.py beat) that the page shows; pushes through ds.py. Pasted links are read whatever their search's schedule. Since rules v1.14 it sends each search card's picture as cardPhoto and the ad's listed date as postedAt when it reads one.",
    "code": "collectors/cloud.md (scheduled task 'Deal Scout: cloud collector' just points to it)",
    "live": {
     "type": "run",
@@ -225,7 +232,7 @@
    "kind": "job",
    "name": "PC collector",
    "summary": "Once daily at 8:36 pm MT (after the cloud run), searches that are on and due, Opus 5.5, Claude app browser on the PC, sends deal emails",
-   "does": "A scheduled task that runs with Cameron's PC linked, for the searches that are on and due this run (ds due); a run with nothing due stops right away. Reads Facebook, Cycle Trader, eBay, the nationwide Craigslist searches and Powder7 in the Claude app's browser; reviews the photos of every deal-priced ad from any site, biggest discount first, up to 8 a run (settled caution verdicts wait for a price change or 7 days) by opening each image and taking a screenshot (needs the Claude window visible; otherwise the check waits); settles the model year from the topsheet when a ski's price depends on it (a year-unknown lead); runs the independent second look for exceptional deals; confirms price and availability on the ad; then sends the deal email. Writes its own pc route and run records, and ends every run, even one with nothing due, with a check-in (ds.py beat) that the page shows. A run with the PC offline is marked skipped, so its searches stay due for the next run.",
+   "does": "A scheduled task that runs with Cameron's PC linked, for the searches that are on and due this run (ds due); a run with nothing due stops right away. Reads Facebook, Cycle Trader, eBay, the nationwide Craigslist searches and Powder7 in the Claude app's browser; reviews the photos of every deal-priced ad from any site, biggest discount first, up to 8 a run (settled caution verdicts wait for a price change or 7 days) by opening each image and taking a screenshot (needs the Claude window visible; otherwise the check waits); settles the model year from the topsheet when a ski's price depends on it (a year-unknown lead); runs the independent second look for exceptional deals; confirms price and availability on the ad; then sends the deal email. Writes its own pc route and run records, and ends every run, even one with nothing due, with a check-in (ds.py beat) that the page shows. A run with the PC offline is marked skipped, so its searches stay due for the next run. Since rules v1.14 it sends each search card's picture as cardPhoto and the ad's listed date as postedAt when it reads one.",
    "code": "collectors/pc.md (scheduled task 'Deal Scout: PC collector' just points to it)",
    "live": {
     "type": "run",
@@ -283,7 +290,7 @@
    "kind": "rules",
    "name": "Rules (rules.json)",
    "summary": "One record both collectors and the page follow",
-   "does": "Deal Scout's shared rules: thresholds and windows in numbers, the rule wording the collectors follow in text, the Checks tab cards in display, and the item kinds (Vehicle, Skis, Something else) in kinds. A kind lists the fields collectors record for it, the sidebar filters and search limits it offers, its pricing default, and for skis the word lists used to read brand, model, length, underfoot and bindings from titles. FAIR PRICES (v1.11) says how the three table ski searches are searched, filed and priced from the fair-price list, with numbers.compGapPct (20%) as the gap at which a live comp gets flagged and the skis kind holding eBay's Skis category and the words that mark a rental build. The schedule block sets when a search day starts (5 pm Denver time), the frequency choices and each collector's run times, which the page uses to show each search's next run. Change a rule once here and every part picks it up on its next run or page load. RUN NOW (v1.12) makes a search Cameron asked for due at each collector's next run, with schedule.runNow gapHours (3) between pulls of one search and openHours (24) before a request lapses.",
+   "does": "Deal Scout's shared rules: thresholds and windows in numbers, the rule wording the collectors follow in text, the Checks tab cards in display, and the item kinds (Vehicle, Skis, Something else) in kinds. A kind lists the fields collectors record for it, the sidebar filters and search limits it offers, its pricing default, and for skis the word lists used to read brand, model, length, underfoot and bindings from titles. FAIR PRICES (v1.11) says how the three table ski searches are searched, filed and priced from the fair-price list, with numbers.compGapPct (20%) as the gap at which a live comp gets flagged and the skis kind holding eBay's Skis category and the words that mark a rental build. The schedule block sets when a search day starts (5 pm Denver time), the frequency choices and each collector's run times, which the page uses to show each search's next run. Change a rule once here and every part picks it up on its next run or page load. RUN NOW (v1.12) makes a search Cameron asked for due at each collector's next run, with schedule.runNow gapHours (3) between pulls of one search and openHours (24) before a request lapses. The rating block (v1.14) sets the page's price-rating bands and labels: Close within 10 points of the deal line, Fair from 10% over, High to 30% over, Overpriced beyond.",
    "code": "dealscout-data/rules.json; page applyRulesDoc() and renderRules()",
    "live": {
     "type": "rules"
@@ -309,7 +316,10 @@
     "pickup first",
     "schedule",
     "search day",
-    "run now"
+    "run now",
+    "rating",
+    "bands",
+    "price rating"
    ]
   },
   {
@@ -319,7 +329,7 @@
    "kind": "service",
    "name": "ds.py data helper",
    "summary": "How collectors read and change the data",
-   "does": "A small Python script the collectors run for every read and write: summaries, which searches are due this run (worked out once at the start and kept for the run; no queue work, scores or run records for the others), scoring (the same logic as the page), the work queues (which listings to re-open this run and which need a photo check, in order), storing listings, checks, routes and runs. It records each change, and on push it replays them on the newest copy if the other collector pushed first, so nothing gets overwritten; a change that no longer applies is skipped and reported, and a replay cut off partway is redone on the next push. It also sets a blocked site's pause from the rules record. For ski searches it reads brand, model, length, underfoot and bindings from each listing's title and notes into specs, never overwriting what a collector sent, and `ds.py specs` backfills stored listings. `ds.py beat` records the collector's check-in in heartbeat.json at the end of every run (worked, nothing-due or skipped), and a commit partway through a run checks in as running on its own. For the table ski searches it is the one place a listing is matched to a row of the fair-price list: keywords as whole phrases, sibling-model and rental-build exclusions, length and model year (read from titles such as \"Line Blade 176\", \"MY26\" or \"25/26\"). It stamps the row, its fair price and the reason on every listing it stores (refRow, refPrice, refBasis, and refAlt while the year is unknown), ignores any fair price a collector sends for those searches, and re-prices stored listings when the list is imported. `ds.py match \"<title>\"` tells a collector which search and row a result card lands in before anything is opened, `ds.py prices` prints the list with the combined search queries, and `ds.py prices import <csv>` is the build chat's import. A search with an open Run now request counts as due for a collector that hasn't run it since the request and whose last run of it is at least 3 hours old; the run record that answers the request is marked runNow (v2.10).",
+   "does": "A small Python script the collectors run for every read and write: summaries, which searches are due this run (worked out once at the start and kept for the run; no queue work, scores or run records for the others), scoring (the same logic as the page), the work queues (which listings to re-open this run and which need a photo check, in order), storing listings, checks, routes and runs. It records each change, and on push it replays them on the newest copy if the other collector pushed first, so nothing gets overwritten; a change that no longer applies is skipped and reported, and a replay cut off partway is redone on the next push. It also sets a blocked site's pause from the rules record. For ski searches it reads brand, model, length, underfoot and bindings from each listing's title and notes into specs, never overwriting what a collector sent, and `ds.py specs` backfills stored listings. `ds.py beat` records the collector's check-in in heartbeat.json at the end of every run (worked, nothing-due or skipped), and a commit partway through a run checks in as running on its own. For the table ski searches it is the one place a listing is matched to a row of the fair-price list: keywords as whole phrases, sibling-model and rental-build exclusions, length and model year (read from titles such as \"Line Blade 176\", \"MY26\" or \"25/26\"). It stamps the row, its fair price and the reason on every listing it stores (refRow, refPrice, refBasis, and refAlt while the year is unknown), ignores any fair price a collector sends for those searches, and re-prices stored listings when the list is imported. `ds.py match \"<title>\"` tells a collector which search and row a result card lands in before anything is opened, `ds.py prices` prints the list with the combined search queries, and `ds.py prices import <csv>` is the build chat's import. A search with an open Run now request counts as due for a collector that hasn't run it since the request and whose last run of it is at least 3 hours old; the run record that answers the request is marked runNow (v2.10). Since v1.14 it keeps a listing's earliest postedAt (the ad's own listed date, so a repost doesn't reset it), drops one it can't read or that lies in the future, and stores a search card's photo (cardPhoto) only as an https link.",
    "code": "tools/ds.py",
    "reads": [
     "dealscout-data (all files)"
@@ -361,7 +371,10 @@
     "check-in",
     "heartbeat",
     "run now",
-    "runRequest"
+    "runRequest",
+    "postedAt",
+    "listed date",
+    "cardPhoto"
    ]
   },
   {
@@ -371,7 +384,7 @@
    "kind": "data",
    "name": "Data repo (dealscout-data)",
    "summary": "Private GitHub repo of JSON files",
-   "does": "The only shared state, as plain files with full history: searches.json, listings/<search>.json, sites.json (each with a cloud and a pc route), runs.json, heartbeat.json (each collector's last check-in), rules.json, fair-prices.json (the fair-price list), settings.json, plus status.json and pasted.json from the page. Every collector run is a commit you can read. archive/ holds listings kept only for their history (the old Used skis search, archived Dec 16); no collector or page reads it.",
+   "does": "The only shared state, as plain files with full history: searches.json, listings/<search>.json, sites.json (each with a cloud and a pc route), runs.json, heartbeat.json (each collector's last check-in), rules.json, fair-prices.json (the fair-price list), settings.json, plus status.json and pasted.json from the page. Every collector run is a commit you can read. archive/ holds listings kept only for their history (the old Used skis search, archived Dec 16); no collector or page reads it. status.json holds each of Cameron's marks with when he set it and, since v1.14, his contact tracker (contacted date, follow-up date, reply, outcome and note).",
    "code": "github.com/cbelknap980/dealscout-data (private)",
    "live": {
     "type": "db"
@@ -430,8 +443,8 @@
    "kind": "page",
    "name": "Deal Scout page",
    "summary": "GitHub Pages site, your token per device",
-   "does": "The page at cbelknap980.github.io/DealScout. It reads the data repo with Cameron's GitHub token, re-checks every minute while open, and re-scores every listing in the browser with the rules record. It opens on Listings: checked deals as photo cards on top, then every listing with filters for deal state, price, distance, how you'd get it (pickup or ships), site, status and price drops, plus the search kind's own filters: year and miles for vehicles; brand, length, underfoot, binding type and brand, and women's for skis. Each row has Watch, Contacted and Pass. Searches lists every search with an on/off switch, how often it runs, and when it last ran and runs next; searches that are off are greyed out on Listings too. A line under the header on every tab says when each collector last ran and what came of it (\"Cloud ran 3 h ago, nothing due\"), and the Collector runs block on Searches gives each collector's last and next run; a scheduled run with no check-in 3 hours later shows as missed, in amber for one and red for two or more. Under each of the three fair-price ski searches, Searches also shows its part of the fair-price list (ski, version, model years, lengths, fair price and the price that makes a deal), read-only. Their listings carry the fair price and the version it came from, a \"year unknown\" pill while the model year isn't settled, and a \"comps differ\" pill when a live comp is more than 20% from the list's price. Sites, Checks and this diagram are the other tabs; Sites judges each site per search, from the routes that covered that search. A listing unseen for 7 days while its site read fine counts as probably gone and moves under Gone. A listing outside the search's own limits from Edit search (years, max miles, price ceiling, far away and not shipping when the search asks for that, or for skis a model, length, underfoot or binding it rules out, or a pair that fits no row of the fair-price list) never counts as a deal and moves under Outside search unless you marked it; the filters only narrow inside those limits. In ski searches, pickup listings sort ahead of ship-in ones in Best deal, and ship-in skis with no shipping shown carry a $40 estimate in their price. A search that was just turned on shows its sites as not checked yet until its first runs, instead of not connected. Each search that is on has a Run now button (v2.10): it saves the request, shows when the cloud will pick it up, and offers Cancel until then.",
-   "code": "index.html (score(), itemOutside(), specOutside(), siteStatus(), renderListings(), passes(), kindGroups(), specGroup(), renderResults(), renderSearches(), fairHtml(), isTable(), nextRun(), collState(), renderBeat(), renderCollectors(), renderSites(), renderChecks()); js/github-db.js (data layer)",
+   "does": "The page at cbelknap980.github.io/DealScout. It reads the data repo with Cameron's GitHub token, re-checks every minute while open, and re-scores every listing in the browser with the rules record. It opens on Listings: checked deals as photo cards on top, then every listing with filters for deal state, price, distance, how you'd get it (pickup or ships), site, status and price drops, plus the search kind's own filters: year and miles for vehicles; brand, length, underfoot, binding type and brand, and women's for skis. Each row has Watch, Contacted and Pass. Searches lists every search with an on/off switch, how often it runs, and when it last ran and runs next; searches that are off are greyed out on Listings too. A line under the header on every tab says when each collector last ran and what came of it (\"Cloud ran 3 h ago, nothing due\"), and the Collector runs block on Searches gives each collector's last and next run; a scheduled run with no check-in 3 hours later shows as missed, in amber for one and red for two or more. Under each of the three fair-price ski searches, Searches also shows its part of the fair-price list (ski, version, model years, lengths, fair price and the price that makes a deal), read-only. Their listings carry the fair price and the version it came from, a \"year unknown\" pill while the model year isn't settled, and a \"comps differ\" pill when a live comp is more than 20% from the list's price. Sites, Checks and this diagram are the other tabs; Sites judges each site per search, from the routes that covered that search. A listing unseen for 7 days while its site read fine counts as probably gone and moves under Gone. A listing outside the search's own limits from Edit search (years, max miles, price ceiling, far away and not shipping when the search asks for that, or for skis a model, length, underfoot or binding it rules out, or a pair that fits no row of the fair-price list) never counts as a deal and moves under Outside search unless you marked it; the filters only narrow inside those limits. In ski searches, pickup listings sort ahead of ship-in ones in Best deal, and ship-in skis with no shipping shown carry a $40 estimate in their price. A search that was just turned on shows its sites as not checked yet until its first runs, instead of not connected. Each search that is on has a Run now button (v2.10): it saves the request, shows when the cloud will pick it up, and offers Cancel until then. Since v2.12 (ideas from Swoopa, CarGurus, Keepa and others): every priced listing carries a price rating (Deal price, Close, Fair, High or Overpriced, from the search's own deal line and the bands in rules.json rating) with how far under or over it is and the asking price that would make it a deal; tapping the rating shows the math. Listings found since your last visit (kept in this browser; a visit starts after 30 minutes away) carry a New tag, the search pills count them, and Mark all seen clears them. Rows show the listing's picture (the search card's photo, then the ad's), and a Photos view shows the list as a picture grid. Each row says how long it has been listed (the ad's own date when the collector read one, else when Deal Scout found it), with Newest listed and Listed longest sorts, and a price history link (cuts and the lowest price) that opens the timeline. Contacted starts a tracker: the date, a follow-up two days later that turns into a Follow-up due link and filter when the seller hasn't replied, Replied and No reply, Bought and Dead (both close it like Pass), and a note. Compare puts 2 to 4 listings side by side with total cost, rating, distance, listed time and checks, the best in each row marked. Under each fair-price list, a market check gives each version's current asks (count, median, range) and how many went away and after how long, from the last 60 days of that search's listings, flagged when the median ask is more than 20% from the fair price. Search details show the Facebook radius, and saving a search with Facebook centers sets that radius from the search's own. The page can be added to a phone's home screen (manifest and icons, no offline copy).",
+   "code": "index.html (score(), itemOutside(), specOutside(), siteStatus(), renderListings(), passes(), kindGroups(), specGroup(), renderResults(), renderSearches(), fairHtml(), isTable(), nextRun(), collState(), renderBeat(), renderCollectors(), renderSites(), renderChecks(), rateOf(), dealAt(), whyText(), isNew(), listedText(), priceStats(), trackHtml(), saveMark(), cmpHtml(), marketCheck(), fbAreaText()); js/github-db.js (data layer)",
    "live": {
     "type": "page"
    },
@@ -453,7 +466,10 @@
     "For table searches the page reads the fair price ds.py stamped on each listing; it never matches listings to rows itself",
     "Files under archive/ are never downloaded",
     "Run now only saves a request (runRequest) on the search; the page can't start a collector, so the next scheduled run or a run started from the chat answers it",
-    "A listing's model year leads its title on Listings and the deal strip when the collector recorded one and the title doesn't already say it (v2.11)"
+    "A listing's model year leads its title on Listings and the deal strip when the collector recorded one and the title doesn't already say it (v2.11)",
+    "The price rating is a label: a listing rated Deal price is a checked deal only once its checks pass, and the rating bands start at the search's own deal line",
+    "New since your last visit, the Photos view and the compare picks are kept in this browser only; Cameron's marks and tracker live in status.json",
+    "A search with Facebook centers gets fbRadiusKm from its radiusMi whenever the editor saves it (v2.12 fix: the radius change from 150 to 25 mi had left Facebook at 150 mi)"
    ],
    "keywords": [
     "page",
@@ -489,7 +505,33 @@
     "heartbeat",
     "run now",
     "manual run",
-    "force"
+    "force",
+    "price rating",
+    "deal price",
+    "close",
+    "fair",
+    "overpriced",
+    "deal at",
+    "new since",
+    "last visit",
+    "photos",
+    "gallery",
+    "thumbnail",
+    "days listed",
+    "price history",
+    "contacted",
+    "follow-up",
+    "replied",
+    "bought",
+    "dead",
+    "note",
+    "compare",
+    "side by side",
+    "market check",
+    "median ask",
+    "install",
+    "home screen",
+    "facebook radius"
    ]
   },
   {

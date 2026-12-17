@@ -1147,6 +1147,20 @@ def schedule_line(sid, s, info):
 CONFIRMED = "Confirmed by Cameron"
 
 
+def clean_posted(v, at):
+    """v1.14 postedAt: when the ad says it was listed. A date alone counts as noon UTC that day (the same day in
+    Denver); anything unreadable or more than a day ahead of now is dropped."""
+    if not v:
+        return None
+    t = str(v).strip()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", t):
+        t += "T12:00:00Z"
+    d, now = parse_iso(t), parse_iso(at)
+    if d is None or (now is not None and (d - now).total_seconds() > 86400):
+        return None
+    return d.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def op_upsert(st, items, at):
     if isinstance(items, dict):
         items = [items]
@@ -1154,6 +1168,11 @@ def op_upsert(st, items, at):
     changed = 0
     for inc in items:
         inc = {k: v for k, v in inc.items() if k not in ("status", "specsAuto")}  # status is Cameron's; specsAuto is ds.py's
+        # v1.14: the listed date is kept only when readable; a card photo only as an https link.
+        if "postedAt" in inc:
+            inc["postedAt"] = clean_posted(inc["postedAt"], at)
+        if "cardPhoto" in inc and not (isinstance(inc["cardPhoto"], str) and inc["cardPhoto"].startswith("https://")):
+            inc["cardPhoto"] = None
         inc_specs = inc.pop("specs", None)
         lid = inc.pop("id", None)
         if not lid:
@@ -1171,7 +1190,7 @@ def op_upsert(st, items, at):
                 die(f"upsert {lid}: unknown searchId {inc['searchId']}")
             rel = f"listings/{inc['searchId']}.json"
             m = st.read(rel, {}) or {}
-            new = {k: v for k, v in inc.items()}
+            new = {k: v for k, v in inc.items() if v is not None or k not in ("postedAt", "cardPhoto")}
             new.setdefault("foundAt", at)
             new.setdefault("lastSeen", at)
             new.setdefault("priceHistory", [])
@@ -1195,6 +1214,9 @@ def op_upsert(st, items, at):
                     continue
                 if k == "foundAt" and cur.get("foundAt"):
                     cur["foundAt"] = min(cur["foundAt"], v)
+                    continue
+                if k == "postedAt" and cur.get("postedAt"):  # v1.14: the earliest listed date wins (reposts don't reset it)
+                    cur["postedAt"] = min(cur["postedAt"], v)
                     continue
                 if locked and k in ("miles", "titleStatus", "note"):
                     continue
@@ -1657,6 +1679,8 @@ def line(l, sc=None):
         bits.append("OUTSIDE SEARCH (" + ", ".join(sc["outside"]) + ")")
     if l.get("status") not in (None, "new"):
         bits.append(l["status"])
+    if l.get("postedAt"):
+        bits.append(f"listed {str(l['postedAt'])[:10]}")
     bits.append(f"seen {str(l.get('lastSeen') or '')[:16]}")
     return " | ".join(str(b) for b in bits)
 
