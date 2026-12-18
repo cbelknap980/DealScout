@@ -204,6 +204,8 @@ details.fold .body{display:grid;gap:10px;margin-top:12px}
 .srmain .kindtag{font-family:var(--body);font-size:13px;font-weight:600;color:var(--muted);margin-left:8px}
 .srwhen{font-size:14.5px;color:var(--fg)}
 .srwhen b{font-weight:700;color:var(--head)}
+.srcheck{font-size:14px;color:var(--head);background:var(--warn-soft);border:1px solid color-mix(in srgb,var(--warn) 40%,var(--line));border-radius:8px;padding:9px 12px;margin:0 0 12px}
+.srcheck ul{margin:4px 0 0 18px;padding:0}
 .srask{font-size:14px;color:var(--head);background:var(--sunk);border-radius:8px;padding:7px 10px;margin-top:3px}
 .srask .linkbtn{margin-left:6px;font-size:14px}
 .srside .btn{padding:6px 14px;font-size:14px}
@@ -608,6 +610,7 @@ table.fair{min-width:780px}
         <h2 class="headline" id="srHead">Which searches are on.</h2>
         <p class="lead" id="srLead">A search you turn on runs at the next collector run, then as often as you pick. Turning one off keeps its listings, but nothing is searched, refreshed, checked or emailed for it until you turn it back on.</p>
       </div>
+      <div class="srcheck" id="srCheck" role="status" hidden></div>
       <div class="srlist" id="srList"></div>
       <div class="row-actions"><button type="button" class="newbtn" id="srNew">+ New search</button></div>
       <section class="block" id="collBlock" aria-labelledby="collTitle">
@@ -796,7 +799,7 @@ const RULES = {
 let RULES_DOC = null;
 let FAIR = null;  // v2.9: fair-prices.json, the fair-price list the table searches are priced from (read only)
 const TABS = ["listings","searches","sites","checks","how"];
-const PAGE_VERSION = "2.12";
+const PAGE_VERSION = "2.13";
 let ARCH = null, archState = "loading";
 const EMPTY = document.getElementById("empty").outerHTML;
 const $ = id => document.getElementById(id);
@@ -1099,6 +1102,52 @@ function titleWithYear(l){ const y=num(l?.year), t=String(l?.title||""); return 
 function isTable(s){ return !!(s && s.priceList) && s.pricing==="per-item"; }
 function fairRows(s){ const pl=String(s?.priceList||"").trim().toLowerCase(), rows=Array.isArray(FAIR?.rows)?FAIR.rows:[]; return pl ? rows.filter(r=>r && typeof r==="object" && String(r.list||"").trim().toLowerCase()===pl) : []; }
 function fairModels(s){ return [...new Set(fairRows(s).map(r=>String(r.ski||r.model||"").trim()).filter(Boolean))]; }
+// v2.13: the loaded list's version (fair-prices.json listVersion, the CSV's list_version), shown on Searches and How it works.
+function listVer(){ const v=String(FAIR?.listVersion??"").trim(); return v||null; }
+// v2.13 (same as ds.py stamp_stale()): a listing stamped from a row the loaded list no longer has, or at another price.
+// ds.py re-prices it at the next run (ds prices stamp); until then it can't be a deal.
+function stampStale(l, s){
+  if(!isTable(s) || !Array.isArray(FAIR?.rows) || !l.refRow || l.refRow==="none") return false;
+  const row=fairRows(s).find(r=>String(r.id||"")===String(l.refRow));
+  return !row || num(row.fair_used_with_bindings_usd)!==num(l.refPrice);
+}
+/* v2.13 holds (same as ds.py table_holds()): an alert names one row, so a deal-priced listing of a table search
+   stays a lead until its model year and length are known, the pair has bindings mounted, and (past the radius) it
+   ships. An unknown never puts it outside the search; the photo check or the seller settles it. ds.py stores the
+   year a title states as l.year, so the page reads one year. */
+const HOLD_TEXT={year:"the model year", length:"the length", bindings:"bindings mounted", shipping:"that it ships"};
+function tableHolds(l, s, homeDist, r){
+  if(!isTable(s) || !l.refRow || l.refRow==="none") return [];
+  const sp=specsOf(l), out=[];
+  if(num(l.year)==null) out.push("year");
+  if(num(sp.lengthCm)==null) out.push("length");
+  if(sp.bindings!=="yes") out.push("bindings");
+  if(s.shipOutside && r!=null && s.zip && !(homeDist!=null && homeDist<=r) && l.ships!==true) out.push("shipping");
+  return out;
+}
+/* v2.13 table check (the page's side of ds.py table_check(), which opens every collector run): the list has a
+   version, every search word of a table search is a keyword of its rows, every model on its rows is searched for,
+   every list has a search, and no listing is priced from an older list. Shown on Searches. */
+function kwNorm(x){ return String(x??"").normalize("NFKD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim(); }
+function tableCheck(){
+  const out=[]; if(!FAIR || !Array.isArray(FAIR.rows)) return out;
+  const tables=searches.filter(isTable);
+  if(!tables.length) return out;
+  if(!listVer()) out.push("The fair-price list has no version recorded, so nothing can tell whether it is the latest one you shared.");
+  tables.forEach(s=>{ const rows=fairRows(s); if(!rows.length) return;
+    const kws=[...new Set(rows.flatMap(r=>String(r.search_keywords||"").split(";").map(kwNorm).filter(Boolean)))];
+    const label=String(s.keywords||"").split(/[,;]/).map(kwNorm).filter(Boolean);
+    const extra=label.filter(t=>!kws.includes(t));
+    if(extra.length) out.push(`${s.name} searches for ${extra.map(t=>`"${t}"`).join(", ")}, which ${extra.length===1?"isn't":"aren't"} on your list.`);
+    const missed=[...new Set(rows.filter(r=>!String(r.search_keywords||"").split(";").map(kwNorm).filter(Boolean).some(k=>label.some(t=>t===k || (" "+k+" ").includes(" "+t+" ")))).map(r=>String(r.ski||r.model||r.id)))];
+    if(missed.length) out.push(`${s.name}'s search words miss ${missed.join(", ")}.`);
+    const stale=listings.filter(l=>l.searchId===s.id && !l.gone && stampStale(l,s)).length;
+    if(stale) out.push(`${stale} ${s.name} listing${stale===1?" is":"s are"} priced from an older list; the next run re-prices ${stale===1?"it":"them"}, and none can be a deal until then.`); });
+  const lists=new Set(tables.map(s=>String(s.priceList).trim().toLowerCase()));
+  const orphan=[...new Set(FAIR.rows.map(r=>String(r?.list||"").trim().toLowerCase()).filter(x=>x && !lists.has(x)))];
+  if(orphan.length) out.push(`Your list has rows for ${orphan.join(", ")}, but no search uses ${orphan.length===1?"it":"them"}.`);
+  return out;
+}
 // The spec limits and named models a listing is outside. An unknown spec never counts against it.
 function specOutside(l, s){
   const kd=kindOf(s), lim=(s && s.specLimits && typeof s.specLimits==="object") ? s.specLimits : {}, can=new Set(kd.limits||[]), out=[];
@@ -1132,7 +1181,7 @@ function kindLimitBits(s){
    Year and miles also keep it out of the market median (an older bike is a different market); the ceiling and the
    ship rule are about you, not the market, so those listings still count toward it. An unknown year, miles, price
    or distance never puts a listing outside. Exclude words stay with the collector: titles mention them innocently. */
-const OUT_LABEL={year:"year", miles:"miles", price:"over ceiling", ship:"far and doesn't ship", model:"not a named model", row:"not on your fair-price list"};
+const OUT_LABEL={year:"year", miles:"miles", price:"over ceiling", ship:"far and doesn't ship", model:"not a named model", row:"not on your list"};
 function yearSpan(s){ const [lo,hi]=ordered(num(s.minYear),num(s.maxYear)); return lo!=null&&hi!=null?(lo===hi?`${lo}`:`${lo} to ${hi}`):lo!=null?`${lo} or newer`:hi!=null?`${hi} or older`:""; }
 function itemOutside(l, s){
   const out=[], [lo,hi]=ordered(num(s.minYear),num(s.maxYear)), y=num(l.year), m=num(l.miles), mx=num(s.maxMiles);
@@ -1144,7 +1193,9 @@ function itemOutside(l, s){
 function specOutsideText(l, s, k){
   const kd=kindOf(s), d=specDef(kd,k);
   if(k==="model") return `not one of your named models (${(s.models||[]).join(", ")})`;
-  if(k==="row"){ const why=String(l.refBasis||"").replace(/^No fair-price row:\s*/i,"").trim(); return why ? `not on your fair-price list: ${why}` : "not a version on your fair-price list"; }
+  // v2.13: "not on your list (2026-12-17 r2)", with the reason when it names a listed model in a year or length the list leaves out
+  if(k==="row"){ const why=String(l.refBasis||"").replace(/^No fair-price row:\s*/i,"").trim(), v=listVer(), head=`not on your list${v?` (${v})`:""}`;
+    return (!why || /not a model on your list/i.test(why)) ? head : `${head}: ${why}`; }
   if(!d) return k;
   if(d.type==="number"){ const v=specVal(l,d), L=(s.specLimits||{})[k]||{}, [lo,hi]=ordered(num(L.min),num(L.max)), u=d.unit?" "+d.unit:"";
     return lo!=null && v<lo ? `${d.label.toLowerCase()} ${v}${u} is under ${lo}${u}` : `${d.label.toLowerCase()} ${v}${u} is over ${hi}${u}`; }
@@ -1217,11 +1268,14 @@ function score(l, s){
   if(ceiling!=null && cost!=null && cost>ceiling) outside.push("price");
   if(!reachable) outside.push("ship");
   const fits = !outside.length;
-  const isDeal = live && fits && underMarket && underCeiling && reachable && verified && !brandedTitle && checkPassed && fresh;
+  // v2.13 (same as ds.py score()): holds keep a deal-priced table listing a lead until its row is settled, and a
+  // listing priced from an older list can't be a deal until ds.py re-prices it.
+  const table = isTable(s), holds = tableHolds(l, s, homeDist, r), stale = stampStale(l, s);
+  const isDeal = live && fits && underMarket && underCeiling && reachable && verified && !brandedTitle && checkPassed && fresh && !holds.length && !stale;
   // v2.9, table searches (same as ds.py score()): while the model year is unknown the listing is priced as the
   // cheapest version it could be (refPrice) and refAlt holds the dearest. One that would be a deal against refAlt
-  // is a lead, so the photo check can settle the year; it is never a deal until then.
-  const table = isTable(s), alt = table ? num(l.refAlt) : null;
+  // is a lead, so the photo check can settle the year; since v2.13 no listing with an unknown year is a deal.
+  const alt = table ? num(l.refAlt) : null;
   const altPct = (alt && cost!=null) ? (alt - cost) / alt : null;
   const yearGap = altPct!=null && altPct >= thr && !underMarket;
   const lead = live && fits && (underMarket || yearGap) && underCeiling && reachable && !brandedTitle && !isDeal && !checkFailed;
@@ -1234,8 +1288,8 @@ function score(l, s){
   // after it or it is older than recheckCheckDays; a passed check with an old price only needs a re-open.
   const chkAt = chk.at || "";
   const settled = chk.status==="caution" && hoursSince(chkAt) <= RULES.recheckCheckDays*24 && String(l.priceChangedAt||"") <= chkAt;
-  const concern = lead && settled, reconfirm = lead && checkPassed && !fresh, photoWork = lead && !checkPassed && !settled;
-  return {pct, ref, cost, isDeal, lead, concern, reconfirm, photoWork, checkFailed, confirmedAt, needLevel, brandedTitle, underMarket, underCeiling, ceiling, inRadius, radius:r, homeDist, fresh, outside, shipEst, nearFirst:!!kd.nearFirst, yearLead, alt, compGap};
+  const concern = lead && settled, reconfirm = lead && checkPassed && !fresh && !holds.length, photoWork = lead && (!checkPassed || holds.length>0) && !settled;
+  return {pct, ref, cost, isDeal, lead, concern, reconfirm, photoWork, checkFailed, confirmedAt, needLevel, brandedTitle, underMarket, underCeiling, ceiling, inRadius, radius:r, homeDist, fresh, outside, shipEst, nearFirst:!!kd.nearFirst, yearLead, alt, compGap, holds, stale};
 }
 function openOf(s){ return listings.filter(l=>{ if(l.searchId!==s.id || l.status==="passed" || l.gone) return false; const sc=score(l,s); return probablyGone(l,s,sc)==null && !outsideHidden(l,sc); }); }
 
@@ -1450,9 +1504,9 @@ function fairHtml(s){
     const goneTxt=x.gone.length ? `${x.gone.length}${days!=null?` · about ${Math.max(1,Math.round(days))} day${Math.round(days)===1?"":"s"} listed`:""}` : `<span class="muted">none</span>`;
     return `<tr><td><strong>${esc(r.ski||r.model||"")}</strong></td><td>${esc(r.version||"")}</td><td>${esc(r.model_years||"")}</td><td>${esc(String(r.match_lengths_cm||"").replace(/\s*[;,]\s*/g,", "))}</td><td class="amt">${f!=null?money(f):"none"}</td><td class="amt">${f!=null?money(Math.floor(f*(1-thr/100))):""}</td><td>${askTxt}</td><td>${goneTxt}</td></tr>`; }).join("");
   return `<details class="srfair" data-fair="${id}"${fairOpen.has(s.id)?" open":""}>
-    <summary>Fair prices <span>· ${rows.length} version${rows.length===1?"":"s"} of ${fairModels(s).length} model${fairModels(s).length===1?"":"s"}${prices.length?` · ${lo===hi?money(lo):`${money(lo)} to ${money(hi)}`}`:""}${flagged?` · ${flagged} where asks differ`:""}</span></summary>
+    <summary>Fair prices <span>· list ${esc(listVer()||"(no version)")}, ${FAIR.rows.length} rows · ${rows.length} version${rows.length===1?"":"s"} of ${fairModels(s).length} model${fairModels(s).length===1?"":"s"}${prices.length?` · ${lo===hi?money(lo):`${money(lo)} to ${money(hi)}`}`:""}${flagged?` · ${flagged} where asks differ`:""}</span></summary>
     <div class="fwrap"><table class="fair"><thead><tr><th>Ski</th><th>Version</th><th>Model years</th><th>Lengths (cm)</th><th>Fair used</th><th>Deal at or under</th><th>Asking now</th><th>Gone</th></tr></thead><tbody>${body}</tbody></table></div>
-    <p class="note">Used with bindings. A deal is ${thr}% or more under the fair price, shipping counted. Only these models, versions and lengths belong in this search; anything else it finds goes to Outside search. Prices come from your list${FAIR?.source?` (${esc(FAIR.source)})`:""}: send an updated one in the build chat to change them.</p>
+    <p class="note">Used with bindings. A deal is ${thr}% or more under the fair price, shipping counted. Only these models, versions and lengths belong in this search; anything else it finds goes to Outside search. Prices come from your list ${listVer()?`<strong>${esc(listVer())}</strong>`:"(no version recorded)"}${FAIR?.source?`, ${esc(FAIR.source)}`:""}: send an updated one in the build chat, which shows you what changes before it loads it.</p>
     <p class="note">Market check, last ${MC_DAYS} days of this search's listings: Asking now is how many are up for each version and their asking prices before shipping; Gone is how many sold or came down and about how long they were listed. A version flags when the median ask is more than ${gap}% from your fair price with two or more asking. Ads that don't say the year count under the older version.</p>
   </details>`;
 }
@@ -1507,6 +1561,10 @@ function renderSearches(){
       ${fairHtml(s)}
     </div>`; }).join("") || (searchesLoaded?`<div class="empty"><strong>No saved searches yet.</strong><br>Start one with + New search.</div>`:"");
   $("srNew").hidden=!canWrite;
+  // v2.13 table check: the list and the searches disagree (ds.py prints the same warnings at the start of every run).
+  const tw=searchesLoaded ? tableCheck() : [], tc=$("srCheck");
+  tc.hidden=!tw.length;
+  tc.innerHTML=tw.length ? `<strong>Your fair-price list and your searches disagree.</strong> A build chat fixes this; runs copy the same warning into their notes.<ul>${tw.map(w=>`<li>${esc(w)}</li>`).join("")}</ul>` : "";
   $("srNote").textContent = `A day here runs from ${((SCHED.dayStartHour??17)%12)||12} ${(SCHED.dayStartHour??17)<12?"am":"pm"} to ${((SCHED.dayStartHour??17)%12)||12} ${(SCHED.dayStartHour??17)<12?"am":"pm"}, Denver time, so "every day" means one cloud pass and one PC pass each evening. Every run checks in here when it ends, even one that finds nothing due; a run more than ${BEAT_GRACE_H} hours old with no check-in counts as missed. Run now adds a search to the next cloud run even when it isn't due, at most once every ${(SCHED.runNow||{}).gapHours??3} hours per search.`;
   renderCollectors();
 }
@@ -2043,6 +2101,11 @@ function rowHtml(r){
   // v2.9 table searches: the model year isn't known yet (priced as the cheaper version), and a live comp far from the list's price.
   const yearPill=(!off && sc.alt!=null)?`<span class="pill unv" title="${esc(`The ad doesn't say the model year, so it is priced as the older version (${money(l.refPrice)}). The newer version's fair price is ${money(sc.alt)}.${sc.yearLead?" At that price this would be a deal, so the photo check settles the year first.":""}`)}">year unknown</span>`:"";
   const compPill=(!off && sc.compGap!=null)?`<span class="pill unv" title="${esc(`A comparable for sale now is ${money(l.compPrice)}${l.compBasis?` (${l.compBasis})`:""}, ${Math.round(Math.abs(sc.compGap)*100)}% ${sc.compGap>0?"above":"below"} your list's ${money(sc.ref)}. The list price may need a look.`)}">comps differ</span>`:"";
+  // v2.13: what a deal-priced table listing still needs before it can be a deal, and a stamp from an older list.
+  const holdTxt=(!off && sc.lead && sc.holds.length)?sc.holds.map(h=>HOLD_TEXT[h]||h).join(", "):"";
+  const holdPill=holdTxt?`<span class="pill unv" title="${esc(`No deal alert until the ad or photos show ${holdTxt}.`)}">on hold</span>`:"";
+  const holdNote=holdTxt?`<span class="away">no deal alert until the ad or photos show ${esc(holdTxt)}</span>`:"";
+  const stalePill=(!off && sc.stale)?`<span class="pill unv" title="Priced from an older version of your list. The next run re-prices it; until then it can't be a deal.">list changed</span>`:"";
   const yearNote=(!off && sc.yearLead)?`<span class="away">a deal only if it is the newer version (fair ${money(sc.alt)}): ${sc.concern?"the ad and photos don't show the year, so ask the seller":"the year is being checked"}</span>`:"";
   const radiusNote=(sc.isDeal && sc.radius!=null && s.zip)?(sc.inRadius?`<span class="flag">near you</span>`:(sc.homeDist==null?`<span class="away">location unknown</span>`:`<span class="away">outside your ${Number(sc.radius).toLocaleString("en-US")} mi</span>`)):"";
   const unv=l.gone?`<span class="pill over">gone</span>`:pg!=null?`<span class="pill over" title="Nothing has shown this ad for ${pg} days though its site was read fine. It comes back if it shows up again.">probably gone</span>`:(l.verified===false?`<span class="pill unv">unverified</span>`:"");
@@ -2073,7 +2136,7 @@ function rowHtml(r){
     <div class="price"><span class="amt">${money(l.price)}</span>${wasHtml}${pb.pill}${pb.sub}</div>
     <div class="title">${r.nw?'<span class="newtag">New</span>':""}${lead}${l.url?`<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(titleWithYear(l))}</a>`:esc(titleWithYear(l))}</div>
     ${actsHtml(l)}
-    <div class="meta">${photos}${freshPill}${unv}${outPill}${yearPill}${compPill}${tb}${ckLabel}${isAll()?`<span>${esc(s.name)}</span>`:""}<span>${esc(site(l.source).name)}</span>${l.miles?`<span class="num">${miles(l.miles)}</span>`:""}<span>${esc(l.location||"")}</span>${distTxt}${specTxt}${ship}<span>${esc(l.seller||"")}${l.sellerType?` (${esc(l.sellerType)})`:""}</span>${ref}${change}${hist.btn}<span>${esc(listedText(l))}</span>${freshTxt}${why}${hist.body}${outNote}${yearNote}${radiusNote}${trackHtml(l)}${lnote}${ckNote}</div>
+    <div class="meta">${photos}${freshPill}${unv}${outPill}${yearPill}${holdPill}${stalePill}${compPill}${tb}${ckLabel}${isAll()?`<span>${esc(s.name)}</span>`:""}<span>${esc(site(l.source).name)}</span>${l.miles?`<span class="num">${miles(l.miles)}</span>`:""}<span>${esc(l.location||"")}</span>${distTxt}${specTxt}${ship}<span>${esc(l.seller||"")}${l.sellerType?` (${esc(l.sellerType)})`:""}</span>${ref}${change}${hist.btn}<span>${esc(listedText(l))}</span>${freshTxt}${why}${hist.body}${outNote}${yearNote}${holdNote}${radiusNote}${trackHtml(l)}${lnote}${ckNote}</div>
   </article>`;
 }
 // Gallery view (v2.12): one card per listing, photo first.
@@ -2411,6 +2474,8 @@ function hwLive(n){
     case "searches": { const on=searches.filter(isOn); return {text: searches.length ? `${on.length} of ${searches.length} searches on${on.length?": "+on.map(s=>`${s.name} (${everyText(everyDays(s)).toLowerCase()})`).join(", "):""}` : "No searches yet"}; }
     case "db": return {text:`${searches.length} searches · ${listings.length} listings · ${runs.length} runs · ${health.length} sites`};
     case "page": return {text:`Page v${PAGE_VERSION}`};
+    case "fairList": { if(!FAIR || !Array.isArray(FAIR.rows)) return {text:"Fair-price list not loaded"}; const w=tableCheck().length;
+      return {text:`List ${listVer()||"(no version)"}, ${FAIR.rows.length} rows${w?` · ${w} warning${w===1?"":"s"} on Searches`:" · matches the searches"}`}; }
     default: return null;
   }
 }
