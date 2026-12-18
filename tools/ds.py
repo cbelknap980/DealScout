@@ -2299,7 +2299,7 @@ def cmd_score(st, sid):
     print(f"{s.get('name')}: market {money(mk['value']) if mk['value'] else '-'} ({mk['basis']}); deal = "
           f"{num(s.get('dealPct')) or nums.get('dealPctDefault')}% under, ceiling {money(s.get('maxPrice'))}, near-you {s.get('radiusMi')} mi of {s.get('zip')}"
           + (f"; fair-price list {FAIR_VERSION or '(no version)'}" if fair_rows(s) else ""))
-    n = outs = ready = 0
+    n = outs = ready = waiting = 0
     for l in L.values():
         if l.get("searchId") != sid or l.get("gone") or l.get("status") == "passed":
             continue
@@ -2310,13 +2310,14 @@ def cmd_score(st, sid):
         if sc["underMarket"] or sc["isDeal"] or sc["yearLead"]:
             n += 1
             ready += 1 if sc["ready"] else 0
+            waiting += 1 if (sc["isDeal"] and not sc["ready"]) else 0
             print(line(l, sc) + f" | ref {money(sc['ref'])} cost {money(sc['cost'])}"
                   f"{' | branded' if sc['branded'] else ''}{'' if sc['fresh'] else ' | price not confirmed in ' + str(nums.get('priceFreshHours')) + ' h'}")
             rl = row_line(l, s, nums) if fair_rows(s) else None
             if rl:
                 print("    ROW: " + rl)
     print(f"({n} deal-priced, {ready} ready to email; {outs} outside the search's limits left out, never deals)")
-    if n and not ready:
+    if waiting:
         print("Email only listings marked READY TO EMAIL. A DEAL that isn't ready needs its ad re-opened and upserted with its live sign; then run ds score again.")
 
 
