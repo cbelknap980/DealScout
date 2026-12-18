@@ -15,7 +15,8 @@ Commands (run `ds.py help` for the list):
   summary                          searches, sites, pending work, last runs
   listings <searchId> [filters]    one line per listing
   get <id>                         one listing as JSON (status included)
-  score <searchId>                 market price and every deal-priced listing
+  score <searchId>                 market price and every deal-priced listing; READY TO EMAIL marks the ones an
+                                   email may include, ROW names the list row they matched (v2.13)
   queue <searchId> refresh [--for cloud|pc]   what to re-open this run, in order, capped
   queue <searchId> photos          what needs a photo check or price re-confirm, best deal first
   queue <searchId> watched         (v2.12) Cameron's watched listings whose price dropped, hit his target or went away
@@ -26,7 +27,8 @@ Commands (run `ds.py help` for the list):
   gone <id> ["note"]               mark a listing sold or expired
   signs [<site>]                   (v2.12.1) each site's live and gone signs for the LIVE TEST: every upsert of an ad
                                    you opened (lastChecked or verified true) carries "live", the control you saw
-  alerted <id> [iso]               record that a deal email went out
+  alerted <id> [iso]               record that a deal email went out (refused unless ds score shows it READY, v2.13)
+  alerted <id> --check             before sending: say whether the alert would be accepted; changes nothing
   watchsent <id> [<id> ...]        (v2.12) record that a watched listing's update went out in an email
   route <cloud|pc> <site> '<json>' write your own connection route for a site
   site <id> '<json>'               add or update a site's facts (not routes)
@@ -37,8 +39,11 @@ Commands (run `ds.py help` for the list):
                                    (v2.8), even one with nothing due; commit after it
   unpaste <id>                     drop a pasted link once its listing is stored
   specs [<searchId>]               fill listing specs from titles (kinds with a title parser, e.g. skis)
-  prices                           the fair-price table (v2.9): each table search's rows, deal-at prices and queries
-  prices import <csv> [--dry]      build chats only: replace the table from Cameron's CSV and re-price every listing
+  prices                           the fair-price table (v2.9): its list version and table check (v2.13), each table
+                                   search's rows, deal-at prices, model checks and queries
+  prices import <csv> [--dry] [--allow-older]   build chats only: show what changes (versions, models, stored
+                                   listings), then replace the table from Cameron's CSV, re-price every listing and
+                                   rewrite the table searches' keyword labels
   prices stamp                     re-price every listing of a table search from the table as it stands
   match "<title>" [--year Y] [--length L] [--json] | match -   dry run: which table search and row a title lands in
                                    (- reads one title per line); changes nothing
@@ -543,6 +548,7 @@ def fill_specs(l, s):
 #   and the highest is kept as refAlt: a listing that would be a deal against refAlt is a lead until its year is
 #   settled, never a deal. Row fields keep the CSV's own column names.
 FAIR_ROWS = []
+FAIR_VERSION = None  # v2.13: the loaded list's version (fair-prices.json listVersion, from the CSV's list_version column)
 REF_KEYS = ("refRow", "refPrice", "refBasis", "refAlt")
 BIND_SPLIT = re.compile(r"\s\+\s|\s+with\s+|\s+w/\s*", re.I)
 
@@ -566,9 +572,10 @@ def parse_fair_row(r):
 
 
 def set_fair(table):
-    global FAIR_ROWS
+    global FAIR_ROWS, FAIR_VERSION
     rows = (table or {}).get("rows") if isinstance(table, dict) else None
     FAIR_ROWS = [parse_fair_row(r) for r in (rows or []) if isinstance(r, dict)]
+    FAIR_VERSION = (str(table.get("listVersion")).strip() or None) if isinstance(table, dict) and table.get("listVersion") else None
 
 
 def fair_rows(s):
@@ -720,7 +727,7 @@ def fair_match(l, s, rows=None):
         hits, in_ski = _kw_hits(rows, spec_flat), False
     if not hits:
         if sp.get("model"):
-            return none("not a model on the table", False)
+            return none("not a model on your list", False)
         if sp.get("brand") and fold(sp["brand"]).strip() not in {r["brand"] for r in rows}:
             return none("not a brand on the table", False)
         return {"row": None, "price": None, "alt": None, "basis": None, "unknown": ["model"], "named": False}
@@ -771,23 +778,45 @@ def fair_match(l, s, rows=None):
             "unknown": unknown, "named": True}
 
 
+def stamp_of(m):
+    """The refRow, refPrice, refBasis and refAlt a fair_match() verdict stamps (only the keys that are set)."""
+    out = {}
+    if not m:
+        return out
+    whole = lambda v: int(v) if float(v).is_integer() else v  # $325, not 325.0, in the stored file
+    if m["row"] == "none":
+        out.update(refRow="none", refBasis=m["basis"])
+    elif m["row"]:
+        out.update(refRow=m["row"], refPrice=whole(m["price"]), refBasis=m["basis"])
+        if m.get("alt"):
+            out["refAlt"] = whole(m["alt"])
+    return out
+
+
+def stamp_stale(l, m):
+    """True when a listing's stored stamp (refRow, refPrice, refAlt) is not what the loaded table says now (v2.13):
+    the table changed and the listing wasn't re-priced. `ds prices stamp` fixes it."""
+    want = stamp_of(m)
+    return (l.get("refRow"), num(l.get("refPrice")), num(l.get("refAlt"))) != (want.get("refRow"), num(want.get("refPrice")), num(want.get("refAlt")))
+
+
 def stamp_fair(l, s):
     """Write the table's verdict on a listing of a table search (refRow, refPrice, refBasis, refAlt). ds.py owns
-    these fields for a table search; a search with no table rows keeps what its collector wrote. True if changed."""
+    these fields for a table search; a search with no table rows keeps what its collector wrote. Since v2.13 the
+    model year a title states is also kept as the listing's year when no year was recorded, so the page and every
+    check read one year. True if changed."""
     m = fair_match(l, s)
     if m is None:
         return False
-    before = tuple(l.get(k) for k in REF_KEYS)
+    before = tuple(l.get(k) for k in REF_KEYS + ("year",))
+    if num(l.get("year")) is None:
+        y = title_year(ski_part(l.get("title"))) or title_year(l.get("title"))
+        if y:
+            l["year"] = y
     for k in REF_KEYS:
         l.pop(k, None)
-    if m["row"] == "none":
-        l["refRow"], l["refBasis"] = "none", m["basis"]
-    elif m["row"]:
-        whole = lambda v: int(v) if float(v).is_integer() else v  # $325, not 325.0, in the stored file
-        l["refRow"], l["refPrice"], l["refBasis"] = m["row"], whole(m["price"]), m["basis"]
-        if m.get("alt"):
-            l["refAlt"] = whole(m["alt"])
-    return tuple(l.get(k) for k in REF_KEYS) != before
+    l.update(stamp_of(m))
+    return tuple(l.get(k) for k in REF_KEYS + ("year",)) != before
 
 
 def fair_queries(rows):
@@ -847,9 +876,42 @@ def market_for(s, sid, listings, nums):
     return {"value": med, "basis": f"median of {n} listing{'s' if n != 1 else ''}"}
 
 
+def table_holds(l, s, m, home, r):
+    """What a deal-priced listing of a table search still needs before it can be a deal (v2.13, rules v1.16).
+    An alert names one row, so the model year and length must be known; the pair must have bindings mounted; and
+    past the radius it must ship (shipOutside). An unknown never puts a listing outside the search; it holds it as
+    a lead until the photo check or the seller settles it."""
+    if not m or m.get("row") in (None, "none"):
+        return []
+    sp = l.get("specs") or {}
+    out = []
+    if fair_year(l) is None:
+        out.append("year")
+    if num(sp.get("lengthCm")) is None:
+        out.append("length")
+    if sp.get("bindings") != "yes":
+        out.append("bindings")
+    if s.get("shipOutside") and r is not None and s.get("zip") and not (home is not None and home <= r) and l.get("ships") is not True:
+        out.append("shipping")
+    return out
+
+
+HOLD_TEXT = {"year": "the model year", "length": "the length", "bindings": "bindings mounted", "shipping": "that it ships"}
+
+
 def score(l, s, market, nums):
     kd = kind_of(s)
-    ref = num(l.get("refPrice")) if s.get("pricing") == "per-item" else market["value"]
+    # v2.13: a table search is scored against the table as it is loaded now, not the stamp saved on the listing,
+    # so a row that left the list can never make a deal. A stamp that disagrees (stale) blocks a deal until
+    # `ds prices stamp` re-prices the listing, so the page and the email never disagree.
+    table = bool(s.get("priceList")) and s.get("pricing") == "per-item"
+    fm = fair_match(l, s) if table else None
+    stale = bool(table and fm is not None and stamp_stale(l, fm))
+    live_ref = stamp_of(fm) if table else {}
+    if table:
+        ref = num(live_ref.get("refPrice"))
+    else:
+        ref = num(l.get("refPrice")) if s.get("pricing") == "per-item" else market["value"]
     price = num(l.get("price"))
     r = num(s.get("radiusMi"))
     home = miles_between(zip_coords(s.get("zip")), coords_for(l))
@@ -883,17 +945,20 @@ def score(l, s, market, nums):
     fresh = hours_since(confirmed) <= nums.get("priceFreshHours", 24) + cycle_hours(s)
     live = not l.get("gone")
     outside = item_outside(l, s)
+    if table and live_ref.get("refRow") == "none" and "row" not in outside:
+        outside.append("row")
     if ceiling is not None and cost is not None and cost > ceiling:
         outside.append("price")
     if not reachable:
         outside.append("ship")
     fits = not outside
-    is_deal = live and fits and under_market and under_ceiling and reachable and verified and not brand and passed and fresh
+    holds = table_holds(l, s, fm, home, r) if table else []
+    is_deal = (live and fits and under_market and under_ceiling and reachable and verified and not brand and passed and fresh
+               and not holds and not stale)
     # v2.9, table searches: while the model year is unknown the listing is priced as the cheapest version it could
     # be (refPrice) and refAlt holds the dearest. One that would be a deal against refAlt is a lead, so the photo
-    # check can settle the year; it is never a deal until then.
-    table = bool(s.get("priceList")) and s.get("pricing") == "per-item"
-    alt = num(l.get("refAlt")) if table else None
+    # check can settle the year. Since v2.13 no listing with an unknown year is a deal (holds above).
+    alt = num(live_ref.get("refAlt")) if table else None
     alt_pct = (alt - cost) / alt if (alt and cost is not None) else None
     year_lead = alt_pct is not None and alt_pct >= thr and not under_market
     lead = live and fits and (under_market or year_lead) and under_ceiling and reachable and not brand and not is_deal and not failed
@@ -907,9 +972,15 @@ def score(l, s, market, nums):
     settled = (chk.get("status") == "caution" and hours_since(chk_at) <= nums.get("recheckCheckDays", 7) * 24
                and str(l.get("priceChangedAt") or "") <= chk_at)
     concern = lead and settled
-    reconfirm = lead and passed and not fresh
-    photo_work = lead and not passed and not settled
+    reconfirm = lead and passed and not fresh and not holds
+    photo_work = lead and (not passed or bool(holds)) and not settled
+    # v2.13: ready to email = a deal whose ad was opened with a live sign (v2.12.1) in the last
+    # numbers.alertOpenHours hours, so the email rests on the ad itself, not a results card or an old read.
+    open_h = num(nums.get("alertOpenHours"))
+    opened = bool(l.get("liveSign")) and hours_since(l.get("liveAt")) <= (open_h if open_h is not None else 2)
+    ready = is_deal and opened
     return {"pct": pct, "ref": ref, "cost": cost, "isDeal": is_deal, "lead": lead, "checkFailed": failed,
+            "holds": holds, "stale": stale, "ready": ready, "openedRecently": opened,
             "concern": concern, "reconfirm": reconfirm, "photoWork": photo_work,
             "needLevel": need, "branded": brand, "underMarket": under_market, "underCeiling": under_ceiling,
             "inRadius": in_radius, "homeDist": None if home is None else round(home), "fresh": fresh,
@@ -1457,6 +1528,9 @@ def op_run(st, run, at):
             die(f"run: missing {f}")
     run.setdefault("at", at)
     run.setdefault("emailed", False)
+    # v2.13: a table search's run record names the fair-price list it ran on.
+    if fair_rows(st.searches().get(run["searchId"])) and FAIR_VERSION:
+        run.setdefault("listVersion", FAIR_VERSION)
     # v2.7: a run that didn't search (PC offline, rules unreadable) is marked skipped, so the search stays due.
     if SKIP_NOTE.search(str(run.get("note") or "")):
         run.setdefault("skipped", True)
@@ -1514,7 +1588,22 @@ def op_prices(st, table, at):
         st.write(FAIR, table)
     set_fair(st.fair())
     n = restamp(st)
-    return (f"fair-price table saved ({len(FAIR_ROWS)} rows); " if table is not None else "") + f"{n} listing(s) re-priced"
+    labels = 0
+    if table is not None:
+        # v2.13: a table search's keywords field is only a label; it is rewritten from the table on every import so
+        # it can never name a model that left the list.
+        ss = st.searches()
+        for sid, x in ss.items():
+            rows = fair_rows(x)
+            want = ", ".join(fair_queries(rows)) if rows else None
+            if want and x.get("keywords") != want:
+                x["keywords"] = want
+                x["updatedAt"] = at
+                labels += 1
+        if labels:
+            st.write("searches.json", ss)
+    return ((f"fair-price table saved ({len(FAIR_ROWS)} rows, list {FAIR_VERSION or 'with no version'}); " if table is not None else "")
+            + f"{n} listing(s) re-priced" + (f"; {labels} search label(s) rewritten from the table" if labels else ""))
 
 
 def op_unpaste(st, lid, at):
@@ -1740,12 +1829,18 @@ def line(l, sc=None):
         bits.append("[" + " ".join(str(x) for x in (f"{sp['lengthCm']}cm" if sp.get("lengthCm") else "no length", w,
                                                      sp.get("bindingType") or ("flat" if sp.get("bindings") == "none" else "binding?"))) + "]")
     bits.append(f"check {ck.get('status', 'none')}{('/L' + str(ck.get('level'))) if ck.get('level') else ''}")
+    if sc and sc.get("stale"):
+        bits.append("STAMP STALE (the list changed; run ds prices stamp)")
     if sc and sc.get("isDeal"):
-        bits.append("DEAL")
+        bits.append("DEAL, READY TO EMAIL" if sc.get("ready") else
+                    "DEAL, NOT READY TO EMAIL (re-open the ad and send its live sign first)")
     elif sc and sc.get("reconfirm"):
         bits.append("price needs re-confirming")
     elif sc and sc.get("concern"):
         bits.append("caution (settled)")
+    elif sc and sc.get("lead") and sc.get("holds"):
+        bits.append(f"needs {'the L' + str(sc['needLevel']) + ' check and ' if not sc.get('checkPassed') else ''}"
+                    f"{', '.join(HOLD_TEXT.get(h, h) for h in sc['holds'])} (HOLD: never a deal until known)")
     elif sc and sc.get("yearLead"):
         bits.append(f"needs L{sc['needLevel']} check and the model year (a deal only if it is the newer version)")
     elif sc and sc.get("lead"):
@@ -1769,6 +1864,7 @@ def cmd_summary(st):
     nums = r.get("numbers", {})
     L = st.all_listings()
     print(f"rules v{r.get('version')} · {len(st.searches())} searches · {len(L)} listings · {len(st.pasted())} pasted links")
+    print_table_check(st)  # v2.13: the list version and any disagreement between the list, the searches and the stamps
     plans = {COLLECTOR: run_plan(st)} if COLLECTOR else {c: run_plan(st, c) for c in ("cloud", "pc")}
     for who, plan in plans.items():
         print(f"\nTHIS RUN ({who}): " + (f"due: {', '.join(plan['due'])}" if plan["due"] else "NOTHING DUE: no search is on and due for this collector (still check in: ds beat nothing-due, then ds commit)")
@@ -2029,7 +2125,11 @@ def cmd_queue(st, argv):
         if kind == "photos":
             if not (sc["photoWork"] or sc["reconfirm"]):
                 continue
-            why = "re-confirm price" if sc["reconfirm"] else (f"L{sc['needLevel']} check" + ("" if l.get("verified") is not False else ", ad not opened yet"))
+            why = "re-confirm price" if sc["reconfirm"] else (
+                "check passed" if sc["checkPassed"] else f"L{sc['needLevel']} check" + ("" if l.get("verified") is not False else ", ad not opened yet"))
+            if sc["holds"]:
+                # v2.13: a held lead (table search) needs what it is missing settled from the ad, its photos or the seller.
+                why += f"; settle {', '.join(HOLD_TEXT.get(h, h) for h in sc['holds'])} from the ad and photos (no alert until then)"
             if sc["yearLead"]:
                 why += ", settle the model year from the topsheet (a deal only if it is the newer version)"
             # v2.6: for a kind with nearFirst (skis), listings within radiusMi come before ship-in ones.
@@ -2169,6 +2269,24 @@ def not_due_here(st, sid):
     return "off" if why == "off" else "not due this run: " + why
 
 
+def row_line(l, s, nums):
+    """v2.13: the row a table-search listing matched and why, for the deal email: "Matched Line Blade, Current shape,
+    older 2021-2023 · 181 cm · model year 2022 · fair $325 · deal at $260 · list 2026-12-17 r2". None when it
+    fits no row. Read from the table as loaded now, never from the stamp."""
+    m = fair_match(l, s)
+    if not m or m.get("row") in (None, "none"):
+        return None
+    raw = next((r["raw"] for r in FAIR_ROWS if r["id"] == m["row"]), {})
+    thr = (num(s.get("dealPct")) if num(s.get("dealPct")) is not None else nums.get("dealPctDefault", 15)) / 100
+    L, Y = num((l.get("specs") or {}).get("lengthCm")), fair_year(l)
+    bits = [f"Matched {raw.get('ski') or raw.get('model')}, {raw.get('version') or 'row'} {raw.get('model_years') or ''}".strip(),
+            f"{int(L)} cm" if L is not None else "length not known",
+            f"model year {Y}" if Y is not None else "model year not known",
+            f"fair {money(m['price'])}", f"deal at {money(m['price'] * (1 - thr))}",
+            f"list {FAIR_VERSION or '(no version)'}"]
+    return " · ".join(bits)
+
+
 def cmd_score(st, sid):
     s = st.searches().get(sid) or die(f"no search {sid}")
     nd = not_due_here(st, sid)
@@ -2179,8 +2297,9 @@ def cmd_score(st, sid):
     L = st.all_listings()
     mk = market_for(s, sid, L, nums)
     print(f"{s.get('name')}: market {money(mk['value']) if mk['value'] else '-'} ({mk['basis']}); deal = "
-          f"{num(s.get('dealPct')) or nums.get('dealPctDefault')}% under, ceiling {money(s.get('maxPrice'))}, near-you {s.get('radiusMi')} mi of {s.get('zip')}")
-    n = outs = 0
+          f"{num(s.get('dealPct')) or nums.get('dealPctDefault')}% under, ceiling {money(s.get('maxPrice'))}, near-you {s.get('radiusMi')} mi of {s.get('zip')}"
+          + (f"; fair-price list {FAIR_VERSION or '(no version)'}" if fair_rows(s) else ""))
+    n = outs = ready = 0
     for l in L.values():
         if l.get("searchId") != sid or l.get("gone") or l.get("status") == "passed":
             continue
@@ -2190,16 +2309,52 @@ def cmd_score(st, sid):
             continue
         if sc["underMarket"] or sc["isDeal"] or sc["yearLead"]:
             n += 1
+            ready += 1 if sc["ready"] else 0
             print(line(l, sc) + f" | ref {money(sc['ref'])} cost {money(sc['cost'])}"
                   f"{' | branded' if sc['branded'] else ''}{'' if sc['fresh'] else ' | price not confirmed in ' + str(nums.get('priceFreshHours')) + ' h'}")
-    print(f"({n} deal-priced; {outs} outside the search's limits left out, never deals)")
+            rl = row_line(l, s, nums) if fair_rows(s) else None
+            if rl:
+                print("    ROW: " + rl)
+    print(f"({n} deal-priced, {ready} ready to email; {outs} outside the search's limits left out, never deals)")
+    if n and not ready:
+        print("Email only listings marked READY TO EMAIL. A DEAL that isn't ready needs its ad re-opened and upserted with its live sign; then run ds score again.")
+
+
+def alert_refusal(st, lid):
+    """v2.13: why `ds alerted <id>` must refuse, or None. A deal email goes out only for a listing that is a deal
+    right now against the loaded table and whose ad was opened with a live sign in the last alertOpenHours."""
+    L = st.all_listings()
+    l = L.get(lid)
+    if not l:
+        return f"no listing {lid}"
+    s = st.searches().get(l.get("searchId")) or {}
+    if (s.get("alerts") or "deals") != "deals":
+        return None  # digest emails list what was found, not deals
+    nums = st.rules().get("numbers", {})
+    sc = score(l, s, market_for(s, l.get("searchId"), L, nums), nums)
+    if sc["ready"]:
+        return None
+    why = []
+    if sc["stale"]:
+        why.append("its fair-price stamp is from an older list (run ds prices stamp)")
+    if sc["outside"]:
+        why.append("it is outside the search (" + ", ".join(sc["outside"]) + ")")
+    if sc["holds"]:
+        why.append("it still needs " + ", ".join(HOLD_TEXT.get(h, h) for h in sc["holds"]))
+    if not sc["isDeal"] and not why:
+        why.append("ds score doesn't call it a DEAL" + ("" if sc["checkPassed"] else " (check not passed at the level its price needs)")
+                   + ("" if sc["fresh"] else " (price not confirmed recently)"))
+    if sc["isDeal"] and not sc["openedRecently"]:
+        why.append(f"its ad wasn't opened with a live sign in the last {nums.get('alertOpenHours', 2)} h")
+    return "; ".join(why)
 
 
 # ---------------------------------------------------------------- fair-price table commands (v2.9)
-CSV_NEED = ("list", "ski", "brand", "model", "search_keywords", "model_years", "match_lengths_cm", "fair_used_with_bindings_usd")
+CSV_NEED = ("list_version", "list", "ski", "brand", "model", "search_keywords", "model_years", "match_lengths_cm", "fair_used_with_bindings_usd")
 CSV_NUMBERS = ("rank", "tip_mm", "waist_mm", "tail_mm", "radius_m", "new_price_usd", "fair_used_with_bindings_usd",
                "score_exact_model", "score_whole_line", "my_length_cm")
-CSV_DROP = ("deal_price_20pct_usd",)  # the deal price is the search's dealPct applied to the fair price, so it isn't stored
+CSV_DROP = ("deal_price_20pct_usd", "list_version")  # the deal price is the search's dealPct applied to the fair price;
+# the list version (v2.13) is kept once for the whole table as listVersion, not on every row
 
 
 def _slug(x):
@@ -2254,12 +2409,150 @@ def load_csv_table(path):
         rows.append(row)
     if not rows:
         problems.append("the CSV has no rows")
+    # v2.13: every row carries the list's version (list_version), one version for the whole file.
+    vers = sorted({r.get("list_version", "") for r in raw if any(r.values())})
+    if vers == [""] or "" in vers:
+        problems.append("list_version is empty on " + ("every row" if vers == [""] else "some rows") + ": every row needs the list's version, e.g. 2026-12-17 r2")
+    elif len(vers) > 1:
+        problems.append("the rows carry more than one list_version (" + ", ".join(vers) + "): a list has one version")
     if problems:
         die("prices import: the CSV was refused and nothing was changed:\n  " + "\n  ".join(problems))
     table = {"note": "Cameron's fair used prices, bindings included: one row per model and model-year group. Imported from his CSV "
-                     "by a build chat with ds.py prices import; collectors and the page only read it. Row fields keep the CSV's column names.",
-             "source": os.path.basename(path), "rows": rows}
+                     "by a build chat with ds.py prices import; collectors and the page only read it. Row fields keep the CSV's column names; "
+                     "listVersion is the CSV's list_version (v2.13).",
+             "listVersion": vers[0], "source": os.path.basename(path), "rows": rows}
     return table, warns
+
+
+def table_check(st):
+    """v2.13 (rules v1.16): the check every run starts with. Returns (headline, warnings) for the table searches:
+    the loaded list's version; a search whose priceList has no rows or whose keywords label differs from the list;
+    rows no search uses; listings whose fair-price stamp is from an older list; and a cloud fallback rotation left
+    on a keyword that is no longer on the list. (None, []) when no search is a table search."""
+    ss = st.searches()
+    tables = {sid: x for sid, x in ss.items() if x.get("priceList")}
+    if not tables:
+        return None, []
+    head = f"fair-price list {FAIR_VERSION or '(no version)'} · {len(FAIR_ROWS)} rows"
+    warns = []
+    if FAIR_ROWS and not FAIR_VERSION:
+        warns.append(f"{FAIR} has no listVersion, so an old list can't be told from a new one: a build chat re-imports Cameron's CSV")
+    used = set()
+    for sid, x in tables.items():
+        rows = fair_rows(x)
+        if not rows:
+            warns.append(f"{sid}: its priceList {x.get('priceList')!r} has no rows in {FAIR}; nothing in it can be priced")
+            continue
+        used.add(rows[0]["list"])
+        want = ", ".join(fair_queries(rows))
+        if str(x.get("keywords") or "") != want:
+            warns.append(f"{sid}: its keywords label ({x.get('keywords')!r}) is not the list's ({want!r}); search by the list "
+                         "(ds prices) and tell the build chat")
+    loose = sorted({r["list"] for r in FAIR_ROWS} - used)
+    if loose:
+        warns.append("rows no search points at: list " + ", ".join(loose))
+    L = st.all_listings()
+    stale = [lid for lid, l in L.items() if not l.get("gone") and l.get("searchId") in tables and fair_rows(tables[l["searchId"]])
+             and stamp_stale(l, fair_match(l, tables[l["searchId"]]))]
+    if stale:
+        warns.append(f"{len(stale)} listing(s) carry a fair-price stamp from an older list ({', '.join(stale[:4])}{' ...' if len(stale) > 4 else ''}): "
+                     "run `ds prices stamp` now, before any scoring or email")
+    kws = {q for x in tables.values() for q in fair_queries(fair_rows(x))}
+    for run in sorted(st.runs(), key=lambda r: str(r.get("at") or ""), reverse=True):  # newest first
+        if run.get("collector") == "cloud" and run.get("searchId") in tables:
+            mm = re.search(r"next run starts at ([a-z0-9][a-z0-9 '\-]*?)\s*(?:[),.;]|$)", str(run.get("note") or ""), re.I)
+            if mm and mm.group(1).strip().lower() not in kws:
+                warns.append(f'the cloud fallback rotation stopped at "{mm.group(1).strip()}", which is not on the list now: '
+                             "start this run at the first keyword of `ds prices`")
+            break
+    return head, warns
+
+
+def print_table_check(st):
+    head, warns = table_check(st)
+    if head is None:
+        return
+    print(f"TABLE CHECK: {head}" + (": ok" if not warns else f": {len(warns)} WARNING(S), copy each into the run note"))
+    for w in warns:
+        print("  WARNING: " + w)
+
+
+def import_preview(st, table):
+    """v2.13: what loading `table` would change, before anything is written: the list version, models added,
+    removed and re-ranked per list, and what happens to every stored listing of a table search."""
+    old_v, new_v = FAIR_VERSION, table.get("listVersion")
+    print(f"  list version: {old_v or '(none loaded)'} -> {new_v}")
+    old_rows, new_rows = list(FAIR_ROWS), [parse_fair_row(r) for r in table["rows"]]
+
+    def order(rows, pl):
+        out = []
+        for r in rows:
+            name = str(r["raw"].get("ski") or r["raw"].get("model") or "")
+            if r["list"] == pl and name not in out:
+                out.append(name)
+        return out
+    for pl in sorted({r["list"] for r in old_rows} | {r["list"] for r in new_rows}):
+        a, b = order(old_rows, pl), order(new_rows, pl)
+        add, gone = [x for x in b if x not in a], [x for x in a if x not in b]
+        moved = a != b and not add and not gone
+        print(f"  list {pl}: " + (" > ".join(b) or "(no rows)") + ("" if a != b else "  (same models, same order)"))
+        if add:
+            print(f"      added: {', '.join(add)}")
+        if gone:
+            print(f"      removed: {', '.join(gone)}")
+        if (add or gone or moved) and a:
+            print(f"      was: {' > '.join(a)}")
+    marks = st.status()
+    ss = st.searches()
+    cats = {}
+    set_fair(table)
+    try:
+        for lid, l in st.all_listings().items():
+            s = ss.get(l.get("searchId")) or {}
+            if l.get("gone") or not s.get("priceList"):
+                continue
+            new = stamp_of(fair_match(l, s))
+            o_row, n_row = l.get("refRow"), new.get("refRow")
+            if (o_row, num(l.get("refPrice")), num(l.get("refAlt"))) == (n_row, num(new.get("refPrice")), num(new.get("refAlt"))):
+                continue
+            if n_row == "none" and o_row not in (None, "none"):
+                cat = "leave the list (Outside search, kept)"
+            elif o_row == "none" and n_row not in (None, "none"):
+                cat = "come back onto the list"
+            elif o_row != n_row:
+                cat = "move to another row"
+            else:
+                cat = "keep their row at a new price"
+            flags = [f for f, on in (("emailed", l.get("alertedAt")), (str((marks.get(lid) or {}).get("status")), (marks.get(lid) or {}).get("status") in ("watching", "contacted"))) if on]
+            cats.setdefault(cat, []).append(f"{lid} {money(l.get('price'))} {str(l.get('title') or '')[:50]}: {o_row} -> {n_row}"
+                                            + (f" [{', '.join(flags)}]" if flags else ""))
+        labels = []
+        for sid, x in ss.items():
+            rows = fair_rows(x)
+            if x.get("priceList") and rows and x.get("keywords") != ", ".join(fair_queries(rows)):
+                labels.append(f"{sid}: {x.get('keywords')!r} -> {', '.join(fair_queries(rows))!r}")
+        new_kws = {q for x in ss.values() for q in fair_queries(fair_rows(x))}
+    finally:
+        set_fair(st.fair())
+    old_kws = {q for x in ss.values() for q in fair_queries(fair_rows(x))}
+    if not cats:
+        print("  stored listings: no change")
+    for cat, items in cats.items():
+        print(f"  stored listings that {cat}: {len(items)}")
+        for it in items[:8]:
+            print(f"      {it}")
+        if len(items) > 8:
+            print(f"      ... and {len(items) - 8} more")
+    for x in labels:
+        print(f"  search label (rewritten on import): {x}")
+    for sid, x in ss.items():
+        if not x.get("priceList"):
+            continue
+        for fld in ("notes", "verifyNotes"):
+            hits = sorted(k for k in old_kws - new_kws if phrase_at(k, _flat(_toks(x.get(fld)))))
+            if hits:
+                print(f"  note: {sid} {fld} name {', '.join(hits)}, which leave the list: a build chat rewrites them")
+    return old_v, new_v
 
 
 def cmd_prices(st, argv):
@@ -2272,6 +2565,11 @@ def cmd_prices(st, argv):
         if len(argv) < 2:
             die("prices import <csv> [--dry]")
         table, warns = load_csv_table(argv[1])
+        old_v, new_v = import_preview(st, table)
+        if old_v and new_v and new_v < old_v and "--allow-older" not in argv:
+            die(f"prices import: list {new_v} is older than the loaded {old_v}; nothing was changed. Pass --allow-older to load it on purpose.")
+        if old_v and new_v == old_v and [r for r in table["rows"]] != [r for r in (st.fair().get("rows") or [])]:
+            warns.append(f"the CSV has the loaded version ({new_v}) but different rows: ask Cameron for a new list_version")
         old = {r.get("id"): r for r in (st.fair().get("rows") or []) if isinstance(r, dict)}
         new = {r["id"]: r for r in table["rows"]}
         f = "fair_used_with_bindings_usd"
@@ -2301,7 +2599,8 @@ def cmd_prices(st, argv):
         record(st, "prices", {"table": table})
         return
     t = st.fair()
-    print(f"{FAIR} · {len(FAIR_ROWS)} rows" + (f" · from {t.get('source')}" if t.get("source") else ""))
+    print(f"{FAIR} · list {FAIR_VERSION or '(no version)'} · {len(FAIR_ROWS)} rows" + (f" · from {t.get('source')}" if t.get("source") else ""))
+    print_table_check(st)
     nums = st.rules().get("numbers", {})
     shown = set()
     for sid, s in st.searches().items():
@@ -2310,12 +2609,20 @@ def cmd_prices(st, argv):
             continue
         thr = (num(s.get("dealPct")) if num(s.get("dealPct")) is not None else nums.get("dealPctDefault", 15)) / 100
         print(f"\n[{sid}] {s.get('name')} · list {s.get('priceList')} · a deal is {thr * 100:.0f}% or more under fair, shipping counted")
+        last_note = {}
         for r in rows:
             raw = r["raw"]
             shown.add(r["id"])
             print(f"  {r['id']}: {raw.get('ski')} | {raw.get('version')} | {raw.get('model_years')} | {', '.join(map(str, sorted(r['lengths'])))} cm | "
                   f"fair {money(r['fair'])} | deal at {money(r['fair'] * (1 - thr))} or less")
             print(f"      keywords: {'; '.join(r['kw'])}" + (f"   not: {'; '.join(r['ex'])}" if r["ex"] else ""))
+            # v2.13: the row's own notes are the model check (what tells this version and its siblings apart);
+            # the search's verifyNotes no longer name models.
+            note = str(raw.get("notes") or "").strip()
+            name = str(raw.get("ski") or raw.get("model") or "")
+            if note and last_note.get(name) != note:
+                print(f"      model check: {note}")
+                last_note[name] = note
         print(f"  search by: {' | '.join(fair_queries(rows))}")
     loose = [r["id"] for r in FAIR_ROWS if r["id"] not in shown]
     if loose:
@@ -2330,7 +2637,13 @@ def cmd_prices(st, argv):
         print(f"\nCOMBINED QUERIES for the table searches {who} ({', '.join(sid for sid, x in ss.items() if sid in due and fair_rows(x))}): read each shared site once, then file every card with ds match")
         # A keyword of several words is quoted, so "bent 100" is that phrase and not any ad with both words in it.
         qq = [f'"{k}"' if " " in k else k for k in q]
-        print("  Craigslist, one OR query: (" + "|".join(qq) + ")")
+        # v2.13: Craigslist takes one OR query per table search: the combined one makes a URL too long for the
+        # cloud reader, and <area>.craigslist.org/search/sss drops the query on its redirect.
+        print("  Craigslist, one OR query per search per area, at https://www.craigslist.org/search/area/<area>?cat=sss&query=<the query url-encoded>:")
+        for sid, x in ss.items():
+            if sid in due and fair_rows(x):
+                sq = [f'"{k}"' if " " in k else k for k in fair_queries(fair_rows(x))]
+                print(f"    {sid}: (" + "|".join(sq) + ")")
         print("  eBay, one OR query: (" + ",".join(qq) + ")")
         print("  one at a time elsewhere: " + " · ".join(q))
 
@@ -2370,7 +2683,8 @@ def match_title(st, title, year=None, length=None):
         elif lim:
             res["why"] = "outside the search's limits: " + ", ".join(lim)
         else:
-            res.update(match=True, row=m["row"], fair=m["price"], dealAt=round(m["price"] * (1 - thr), 2), basis=m["basis"])
+            res.update(match=True, row=m["row"], fair=m["price"], dealAt=round(m["price"] * (1 - thr), 2), basis=m["basis"],
+                       holds=table_holds(l, s, m, None, None))  # v2.13: what must be known before it can alert
             if m.get("alt"):
                 res.update(alt=m["alt"], leadAt=round(m["alt"] * (1 - thr), 2))
         out.append(res)
@@ -2402,7 +2716,8 @@ def cmd_match(st, argv):
         if len(titles) > 1:
             if hits:
                 print(f"{t} -> " + "; ".join(f"{r['search']} | {r['row']} | fair {money(r['fair'])} | deal at {money(r['dealAt'])} or less"
-                                             + (f" | YEAR UNKNOWN, lead at {money(r['leadAt'])} or less" if r["alt"] else "") for r in hits)
+                                             + (f" | YEAR UNKNOWN, lead at {money(r['leadAt'])} or less" if r["alt"] else "")
+                                             + (" | HOLD until known: " + ", ".join(HOLD_TEXT[h] for h in r["holds"]) if r.get("holds") else "") for r in hits)
                       + (" | CLASH: more than one search" if len(hits) > 1 else ""))
             else:
                 why = "; ".join(f"{r['search']}: {r['why']}" for r in res if r["named"]) or "names no model on the table"
@@ -2412,7 +2727,8 @@ def cmd_match(st, argv):
         for r in res:
             if r["match"]:
                 print(f"  {r['search']:10} MATCH  {r['row']} · {r['basis']} · fair {money(r['fair'])} · deal at {money(r['dealAt'])} or less"
-                      + (f" · year unknown: the newer version's fair is {money(r['alt'])}, so a lead at {money(r['leadAt'])} or less" if r["alt"] else ""))
+                      + (f" · year unknown: the newer version's fair is {money(r['alt'])}, so a lead at {money(r['leadAt'])} or less" if r["alt"] else "")
+                      + (" · no alert until the ad or photos show " + ", ".join(HOLD_TEXT[h] for h in r["holds"]) if r.get("holds") else ""))
             else:
                 print(f"  {r['search']:10} no     {r['why']}")
         print("-> " + (", ".join(r["search"] for r in hits) + (" (CLASH: a title should land in one search; fix the table's exclude words)" if len(hits) > 1 else "") if hits else "no match"))
@@ -2517,6 +2833,14 @@ def dispatch(st, c, a):
     elif c == "gone":
         record(st, "gone", {"id": a[0], "note": a[1] if len(a) > 1 else None})
     elif c == "alerted":
+        why = alert_refusal(st, a[0])  # v2.13: only a deal that is ready to email can be marked emailed
+        if "--check" in a:
+            if why:
+                die(f"{a[0]}: NOT ready to email: {why}. Leave it out of the email.")
+            print(f"{a[0]}: ready to email")
+            return
+        if why:
+            die(f"alerted refused for {a[0]}: {why}. It should not have been emailed; say so in the run note.")
         record(st, "alerted", {"id": a[0], "when": a[1] if len(a) > 1 else None})
     elif c == "watchsent":
         record(st, "watchsent", {"ids": list(a)})
