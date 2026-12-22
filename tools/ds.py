@@ -537,13 +537,16 @@ def fill_specs(l, s):
 # ---------------------------------------------------------------- fair-price table (v2.9, rules v1.11)
 # fair-prices.json holds Cameron's fair used prices: one row per model and model-year group, imported from his CSV
 # by a build chat (ds prices import) and never changed by a collector or the page. A search points at its rows with
-# priceList (the row's `list`: powder, carver, playful). For such a "table search" the rows are its named models:
+# priceList (the row's `list`: powder, carver, surf_freestyle, tree_mogul since list r3). For such a "table search"
+# the rows are its named models:
 # ds.py matches every listing to a row and stamps refRow, refPrice, refBasis and refAlt on it, the same way it
 # stamps specs, so the page only reads the stamp and there is one copy of the matching.
 #   A row fits a listing when (1) one of the row's search_keywords is in the title's ski part (before "+ <binding>")
 #   or in the recorded brand and model, word for word and in order, (2) none of the row's exclude_keywords is there
 #   and it isn't a rental version, (3) the length, when known, is one of the row's match_lengths_cm and (4) the
-#   model year, when known, is inside the row's model_years. A named model that fits no row gets refRow "none" and
+#   model year, when known, is inside the row's model_years. Since v2.14 (rules v1.17) a stated length the model
+#   isn't made in, within the kind's parse.lengthRoundCm (1) of a length on a row, fits that row with the length
+#   held as not confirmed: a Bent 100 "180" may be a rounded 179. A named model that fits no row gets refRow "none" and
 #   is outside the search. With the year unknown and several rows left, the lowest fair price is used (refPrice)
 #   and the highest is kept as refAlt: a listing that would be a deal against refAlt is a lead until its year is
 #   settled, never a deal. Row fields keep the CSV's own column names.
@@ -743,14 +746,24 @@ def fair_match(l, s, rows=None):
             keep.append(r)
     if not keep:
         return none(why)
-    unknown = []
+    unknown, near_to = [], None
     L = num(sp.get("lengthCm"))
     if L is not None:
         fit = [r for r in keep if int(L) in r["lengths"]]
         if not fit:
-            want = sorted(set().union(*[r["lengths"] for r in keep]))
-            return none(f"{int(L)} cm is not a length on the table ({', '.join(map(str, want))})")
-        keep = fit
+            # v2.14: a length the model isn't made in, a centimetre off one on its rows, is most likely that length
+            # rounded ("180" for a 179). It fits those rows with the length held until the ad or photos confirm it.
+            tol = num(cfg.get("lengthRoundCm")) or 0
+            made = set().union(*[r["made"] for r in keep])
+            near = [r for r in keep if tol and int(L) not in made and any(abs(int(L) - x) <= tol for x in r["lengths"])]
+            if not near:
+                want = sorted(set().union(*[r["lengths"] for r in keep]))
+                return none(f"{int(L)} cm is not a length on the table ({', '.join(map(str, want))})")
+            keep = near
+            near_to = min((x for r in near for x in r["lengths"]), key=lambda x: (abs(int(L) - x), x))
+            unknown.append("length")
+        else:
+            keep = fit
     else:
         unknown.append("length")
     Y = fair_year(l)
@@ -772,10 +785,12 @@ def fair_match(l, s, rows=None):
         basis = f"{name}: year unknown, priced as {ver}"
     else:
         basis = f"{name}, {ver}"
-    if "length" in unknown:
+    if near_to is not None:
+        basis += f"; {int(L)} cm is not a length it is made in, likely {near_to} (not confirmed)"
+    elif "length" in unknown:
         basis += "; length not stated"
     return {"row": best["id"], "price": best["fair"], "alt": top if top > best["fair"] else None, "basis": basis,
-            "unknown": unknown, "named": True}
+            "unknown": unknown, "named": True, "nearLength": near_to}
 
 
 def stamp_of(m):
@@ -880,14 +895,17 @@ def table_holds(l, s, m, home, r):
     """What a deal-priced listing of a table search still needs before it can be a deal (v2.13, rules v1.16).
     An alert names one row, so the model year and length must be known; the pair must have bindings mounted; and
     past the radius it must ship (shipOutside). An unknown never puts a listing outside the search; it holds it as
-    a lead until the photo check or the seller settles it."""
+    a lead until the photo check or the seller settles it. Since v2.14 a stated length that isn't one of the row's
+    match lengths (one a centimetre off, see fair_match) is held too; the page reads the same off the row."""
     if not m or m.get("row") in (None, "none"):
         return []
     sp = l.get("specs") or {}
     out = []
     if fair_year(l) is None:
         out.append("year")
-    if num(sp.get("lengthCm")) is None:
+    L = num(sp.get("lengthCm"))
+    row = next((x for x in FAIR_ROWS if x["id"] == m["row"]), None)
+    if L is None or (row is not None and int(L) not in row["lengths"]):
         out.append("length")
     if sp.get("bindings") != "yes":
         out.append("bindings")
@@ -1395,6 +1413,14 @@ def op_upsert(st, items, at):
             cur["liveAt"] = at
         fill_specs(cur, st.searches().get(cur.get("searchId")))
         stamp_fair(cur, st.searches().get(cur.get("searchId")))
+        # v2.14: a stored ad re-filed under another search (ds match now puts its model there, as when the Bent 100
+        # moved to Tree & Mogul in list r3) moves to that search's file, so the file and searchId never disagree.
+        home_rel = f"listings/{cur.get('searchId')}.json"
+        if cur.get("searchId") in st.searches() and rel != home_rel:
+            del m[lid]
+            st.write(rel, m)
+            rel, m = home_rel, (st.read(home_rel, {}) or {})
+            m[lid] = cur
         st.write(rel, m)
         if lid in pasted:
             del pasted[lid]
@@ -2280,7 +2306,8 @@ def row_line(l, s, nums):
     thr = (num(s.get("dealPct")) if num(s.get("dealPct")) is not None else nums.get("dealPctDefault", 15)) / 100
     L, Y = num((l.get("specs") or {}).get("lengthCm")), fair_year(l)
     bits = [f"Matched {raw.get('ski') or raw.get('model')}, {raw.get('version') or 'row'} {raw.get('model_years') or ''}".strip(),
-            f"{int(L)} cm" if L is not None else "length not known",
+            ("length not known" if L is None else f"{int(L)} cm stated, likely {m['nearLength']} (not confirmed)"
+             if m.get("nearLength") is not None else f"{int(L)} cm"),
             f"model year {Y}" if Y is not None else "model year not known",
             f"fair {money(m['price'])}", f"deal at {money(m['price'] * (1 - thr))}",
             f"list {FAIR_VERSION or '(no version)'}"]
@@ -2492,7 +2519,26 @@ def import_preview(st, table):
             if r["list"] == pl and name not in out:
                 out.append(name)
         return out
-    for pl in sorted({r["list"] for r in old_rows} | {r["list"] for r in new_rows}):
+
+    def prices(rows, pl):
+        return [(str(r["raw"].get("ski") or r["raw"].get("model") or ""), r["years"], r["fair"]) for r in rows if r["list"] == pl]
+    # v2.14: a list that leaves while another arrives with the same models in the same order is a rename
+    # (list r3: playful -> surf_freestyle), not a removal plus an addition.
+    old_lists, new_lists = {r["list"] for r in old_rows}, {r["list"] for r in new_rows}
+    renamed = {}
+    for o in sorted(old_lists - new_lists):
+        for n in sorted(new_lists - old_lists - set(renamed.values())):
+            if order(old_rows, o) and order(old_rows, o) == order(new_rows, n):
+                renamed[o] = n
+                break
+    for pl in sorted(old_lists | new_lists):
+        if pl in renamed.values():
+            continue
+        if pl in renamed:
+            n = renamed[pl]
+            same = prices(old_rows, pl) == prices(new_rows, n)
+            print(f"  list {pl}: renamed {n}: " + " > ".join(order(new_rows, n)) + ("  (same models, same order, same prices)" if same else "  (same models and order; prices or years differ, see below)"))
+            continue
         a, b = order(old_rows, pl), order(new_rows, pl)
         add, gone = [x for x in b if x not in a], [x for x in a if x not in b]
         moved = a != b and not add and not gone
@@ -2520,6 +2566,8 @@ def import_preview(st, table):
                 cat = "leave the list (Outside search, kept)"
             elif o_row == "none" and n_row not in (None, "none"):
                 cat = "come back onto the list"
+            elif o_row and n_row and any(o_row.startswith(_slug(o) + "-") and n_row == _slug(n) + o_row[len(_slug(o)):] for o, n in renamed.items()):
+                cat = "keep their row under the list's new name"
             elif o_row != n_row:
                 cat = "move to another row"
             else:
@@ -2553,7 +2601,7 @@ def import_preview(st, table):
             hits = sorted(k for k in old_kws - new_kws if phrase_at(k, _flat(_toks(x.get(fld)))))
             if hits:
                 print(f"  note: {sid} {fld} name {', '.join(hits)}, which leave the list: a build chat rewrites them")
-    return old_v, new_v
+    return old_v, new_v, renamed
 
 
 def cmd_prices(st, argv):
@@ -2566,7 +2614,7 @@ def cmd_prices(st, argv):
         if len(argv) < 2:
             die("prices import <csv> [--dry]")
         table, warns = load_csv_table(argv[1])
-        old_v, new_v = import_preview(st, table)
+        old_v, new_v, renamed = import_preview(st, table)
         if old_v and new_v and new_v < old_v and "--allow-older" not in argv:
             die(f"prices import: list {new_v} is older than the loaded {old_v}; nothing was changed. Pass --allow-older to load it on purpose.")
         if old_v and new_v == old_v and [r for r in table["rows"]] != [r for r in (st.fair().get("rows") or [])]:
@@ -2574,15 +2622,25 @@ def cmd_prices(st, argv):
         old = {r.get("id"): r for r in (st.fair().get("rows") or []) if isinstance(r, dict)}
         new = {r["id"]: r for r in table["rows"]}
         f = "fair_used_with_bindings_usd"
+        # v2.14: a row of a renamed list (same model and years under the list's new key) is the same row renamed.
+        was = {}
+        for o, n in renamed.items():
+            for rid in new:
+                if rid.startswith(_slug(n) + "-") and (_slug(o) + rid[len(_slug(n)):]) in old:
+                    was[rid] = _slug(o) + rid[len(_slug(n)):]
         for rid, r in new.items():
-            if rid not in old:
+            if rid in was:
+                o_r = {k: v for k, v in old[was[rid]].items() if k not in ("id", "list")}
+                diff = sorted(k for k in set(o_r) | set(r) if k not in ("id", "list") and o_r.get(k) != r.get(k))
+                print(f"  renamed  {was[rid]} -> {rid}: fair {money(r.get(f))}" + (f" (also changed: {', '.join(diff)})" if diff else ""))
+            elif rid not in old:
                 print(f"  new      {rid}: fair {money(r.get(f))}")
             elif num(old[rid].get(f)) != num(r.get(f)):
                 print(f"  price    {rid}: fair {money(old[rid].get(f))} -> {money(r.get(f))}")
             elif old[rid] != r:
                 print(f"  changed  {rid}: " + ", ".join(sorted(k for k in set(old[rid]) | set(r) if old[rid].get(k) != r.get(k))))
         for rid in old:
-            if rid not in new:
+            if rid not in new and rid not in was.values():
                 print(f"  removed  {rid}")
         if {k: v for k, v in st.fair().items() if k != "source"} == {k: v for k, v in table.items() if k != "source"}:
             print("  no change: the table already matches this CSV")

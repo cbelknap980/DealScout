@@ -799,7 +799,7 @@ const RULES = {
 let RULES_DOC = null;
 let FAIR = null;  // v2.9: fair-prices.json, the fair-price list the table searches are priced from (read only)
 const TABS = ["listings","searches","sites","checks","how"];
-const PAGE_VERSION = "2.13";
+const PAGE_VERSION = "2.14";
 let ARCH = null, archState = "loading";
 const EMPTY = document.getElementById("empty").outerHTML;
 const $ = id => document.getElementById(id);
@@ -1112,15 +1112,19 @@ function stampStale(l, s){
   return !row || num(row.fair_used_with_bindings_usd)!==num(l.refPrice);
 }
 /* v2.13 holds (same as ds.py table_holds()): an alert names one row, so a deal-priced listing of a table search
-   stays a lead until its model year and length are known, the pair has bindings mounted, and (past the radius) it
+   stays a lead until its model year and length (one of its row's lengths, v2.14) are known, the pair has bindings mounted, and (past the radius) it
    ships. An unknown never puts it outside the search; the photo check or the seller settles it. ds.py stores the
    year a title states as l.year, so the page reads one year. */
 const HOLD_TEXT={year:"the model year", length:"the length", bindings:"bindings mounted", shipping:"that it ships"};
 function tableHolds(l, s, homeDist, r){
   if(!isTable(s) || !l.refRow || l.refRow==="none") return [];
-  const sp=specsOf(l), out=[];
+  const sp=specsOf(l), out=[], L=num(sp.lengthCm);
   if(num(l.year)==null) out.push("year");
-  if(num(sp.lengthCm)==null) out.push("length");
+  // v2.14 (rules v1.17): a stated length that isn't one of its row's match lengths matched as a rounded one
+  // (a Bent 100 "180" for a 179, ds.py fair_match) and is held until confirmed; read off the row, as ds.py does.
+  const row=fairRows(s).find(x=>String(x.id||"")===String(l.refRow));
+  const rowLens=row ? (String(row.match_lengths_cm??"").match(/\d{2,3}/g)||[]).map(Number) : null;
+  if(L==null || (rowLens && !rowLens.includes(Math.trunc(L)))) out.push("length");
   if(sp.bindings!=="yes") out.push("bindings");
   if(s.shipOutside && r!=null && s.zip && !(homeDist!=null && homeDist<=r) && l.ships!==true) out.push("shipping");
   return out;
