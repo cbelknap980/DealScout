@@ -525,6 +525,44 @@ table.fair{min-width:780px}
   table.cmp thead th{min-width:136px}
   .cmpbox{padding:12px 12px 14px}
 }
+/* quick reference (v2.15): what each search looks for, over its listings */
+.qref{padding:16px 20px 14px;gap:0}
+.qref summary{cursor:pointer;list-style:none;display:flex;gap:4px 10px;align-items:baseline}
+.qref summary::-webkit-details-marker{display:none}
+.qref summary::before{content:"▸";color:var(--accent);flex:none}
+.qref details[open] summary::before{content:"▾"}
+.qref summary .t{font-family:var(--display);font-size:19px;color:var(--head);flex:none}
+.qref summary .m{color:var(--muted);font-size:14px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qref details[open] summary .m{display:none}
+table.qr{border-collapse:collapse;width:100%;font-size:14.5px;margin-top:8px}
+table.qr th{text-align:left;font-weight:600;color:var(--muted);font-size:13px;padding:6px 14px 6px 0;border-bottom:1px solid var(--line);white-space:nowrap}
+table.qr td{padding:9px 14px 9px 0;vertical-align:top;line-height:1.45}
+table.qr th:last-child,table.qr td:last-child{padding-right:0}
+table.qr:not(.all) th:not(:first-child){width:1%}
+table.qr tr.top td{padding-bottom:4px}
+table.qr tr.why td{padding:0 0 10px;line-height:1.5}
+table.qr tr.top:not(:first-child) td,table.qr.all tr + tr td{border-top:1px solid var(--line)}
+table.qr.all td:first-child{width:42%}
+table.qr.all .d{margin-top:3px}
+table.qr .mdl{padding-left:12px;text-indent:-12px}
+table.qr td.n,table.qr td.amt{white-space:nowrap}
+table.qr td.amt{font-family:var(--mono)}
+table.qr .d{display:block;color:var(--muted);font-size:14px}
+table.qr .rk{color:var(--accent);font-family:var(--display);margin-right:4px}
+.qref .slot{margin-top:6px;font-size:15.5px;line-height:1.5}
+.qref .slot span{font-family:var(--display);font-style:italic;color:var(--accent);margin-right:4px}
+.qref .foot{border-top:1px solid var(--line);padding-top:9px;font-size:13.5px;color:var(--muted);line-height:1.55}
+.qref dl.terms{align-items:baseline;margin-top:10px;font-size:14.5px;gap:7px 16px}
+@media (max-width:640px){
+  .qref{padding:12px 14px 10px}
+  .qref summary{flex-wrap:wrap}
+  .qref summary .m{white-space:normal;flex-basis:100%;padding-left:20px;margin-top:-2px}
+  table.qr{font-size:14px}
+  table.qr th,table.qr td{padding-right:9px}
+  table.qr .d{font-size:13px}
+  .qref dl.terms{grid-template-columns:86px minmax(0,1fr)}
+  .qref dl.terms dt{margin-top:0}
+}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 
@@ -585,6 +623,8 @@ table.fair{min-width:780px}
         <textarea id="pasteText" placeholder="https://www.facebook.com/marketplace/item/123456789/ Blizzard Brahma 88 177cm $300"></textarea>
         <div class="row-actions" style="justify-content:space-between;align-items:center"><span class="note" id="pasteNote"></span><button type="button" class="btn primary" id="pasteGo">Add to this search</button></div>
       </section>
+      <!-- QUICK REFERENCE (v2.15): the search's quiver slot, models, sizes, deal prices and reasons -->
+      <section class="block qref" id="quickRef" aria-label="What we're looking for" hidden></section>
       <section class="strip" id="dealStrip" aria-label="Checked deals" hidden></section>
       <div class="lgrid" id="lgrid" hidden>
         <aside class="fpanel" id="fpanel" aria-label="Filters"></aside>
@@ -700,6 +740,7 @@ table.fair{min-width:780px}
       <label class="f">Exclude words<span class="hint">Comma separated. The collector skips ads about these</span><input id="e_exclude" placeholder="kids, junior, boots only"></label>
       <label class="f">Category<input id="e_category" placeholder="Skis"></label>
     </div>
+    <label class="f" id="e_slotWrap" hidden>Quiver slot<span class="hint">What this search is for, one line. Shown at the top of What we're looking for</span><input id="e_slot" maxlength="160" placeholder="Fast bumps and tree runs on average days."></label>
     <fieldset>
       <legend>Deal rule</legend>
       <div class="grid2">
@@ -799,7 +840,7 @@ const RULES = {
 let RULES_DOC = null;
 let FAIR = null;  // v2.9: fair-prices.json, the fair-price list the table searches are priced from (read only)
 const TABS = ["listings","searches","sites","checks","how"];
-const PAGE_VERSION = "2.14";
+const PAGE_VERSION = "2.15";
 let ARCH = null, archState = "loading";
 const EMPTY = document.getElementById("empty").outerHTML;
 const $ = id => document.getElementById(id);
@@ -2213,16 +2254,82 @@ function fbAreaText(s){
   const mi=Math.round(km/1.609), r=num(s.radiusMi), off=r!=null && Math.abs(mi-r)>2;
   return `; Facebook searches ${mi.toLocaleString("en-US")} mi around ${esc(s.fbCenters.join(", "))}${off?` <span class="away">(not your ${r.toLocaleString("en-US")} mi: save the search to match)</span>`:""}`;
 }
+/* Quick reference (v2.15): the "What we're looking for" box over each search, so the criteria don't have to be looked up
+   in the chat. Built from the search's own settings (searches.json, with quiverSlot, the line saying what the search is
+   for) and its rows of the fair-price list, so it follows both. All searches shows one row per search that is on; a
+   search without a price list shows its limits and notes. Open or folded is kept per browser (ds.qref). */
+let qrOpen=true, qrHtml=""; try{ qrOpen=localStorage.getItem("ds.qref")!=="0"; }catch(e){}
+const qrMore=new Set();
+const qrSpan=v=>{ v=[...new Set(v.filter(x=>x!=null))].sort((a,b)=>a-b); return !v.length?"":v.length===1?String(v[0]):`${v[0]} to\u00a0${v[v.length-1]}`; };
+const qrYears=y=>String(y||"").replace(/^(\d\d)(\d\d)-\1(\d\d)$/,"$1$2-$3");  // 2025-2027 as 2025-27
+const qrBare=x=>String(x||"").replace(/\s*\([^)]*\)/g,"").trim();
+// A search's rows grouped by ski, in the list's rank order: [[ski, rows], ...].
+function modelGroups(s){ const g=new Map(); fairRows(s).forEach(r=>{ const k=String(r.ski||r.model||""); if(!g.has(k)) g.set(k,[]); g.get(k).push(r); }); return [...g].sort((a,b)=>(num(a[1][0].rank)??99)-(num(b[1][0].rank)??99)); }
+// The type of ski: the list's category, or the tip and tail shape when another ski of the search has the same category.
+function skiType(rows, groups){
+  const cat=x=>String(x[0].category||"").trim(), shared=groups.filter(([,x])=>cat(x)===cat(rows)).length>1;
+  return (shared && qrBare(rows[0].tip_tail)) || qrBare(cat(rows));
+}
+// Why the ski is on the list: its why_this_rank without the "Powder #1 (...):" label. The first sentence shows, with the
+// second when both are short; More opens the rest.
+function skiWhy(rows){
+  const w=qrBare(String((rows.find(r=>/#\d/.test(r.why_this_rank||""))||rows[0]).why_this_rank||"").replace(/^[^:#]*#\d+[^:]*:\s*/,""));
+  if(!w) return null;
+  const parts=(w[0].toUpperCase()+w.slice(1)).match(/.+?(?:[.!?]["\u201d]?(?=\s+["\u201cA-Z])|$)/g).map(x=>x.trim());
+  const n=parts.length>1 && parts[0].length+parts[1].length<150 ? 2 : 1;
+  return {short:parts.slice(0,n).join(" "), rest:parts.slice(n).join(" ")};
+}
+function qrAll(on){
+  const allSkis=on.every(s=>fairRows(s).length);
+  const rows=on.map(s=>{ const g=modelGroups(s), w=qrSpan(fairRows(s).map(r=>num(r.waist_mm)));
+    return `<tr><td><button type="button" class="linkbtn" data-qrgo="${esc(s.id)}">${esc(s.name||"Untitled")}</button>${s.quiverSlot?`<span class="d">${esc(s.quiverSlot)}</span>`:""}</td><td>${g.length?g.map(([k])=>`<div class="mdl">${esc(k)}</div>`).join(""):esc(s.keywords||"")}${w?`<span class="d">${w}\u00a0mm underfoot</span>`:""}</td></tr>`; }).join("");
+  return `<table class="qr all"><thead><tr><th>${allSkis?"Quiver slot":"Search"}</th><th>${allSkis?"Skis":"Looking for"}</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+function qrTable(s, groups){
+  const thr=num(s.dealPct)??RULES.dealPctDefault, bind=s.specLimits?.bindings, r=num(s.radiusMi);
+  const rows=groups.map(([k,rs],i)=>{
+    const lens=rs.map(x=>String(x.match_lengths_cm||"").replace(/\s*[;,]\s*/g,", ")), w=num(rs[0].waist_mm), y=skiWhy(rs), id=`${s.id}|${k}`, more=qrMore.has(id);
+    const deal=x=>{ const f=num(x.fair_used_with_bindings_usd); return f!=null?money(Math.floor(f*(1-thr/100))):"none"; };
+    return `<tr class="top"><td><span class="rk">${i+1}</span><strong>${esc(k)}</strong><span class="d">${esc([skiType(rs,groups), w!=null?`${w}\u00a0mm`:""].filter(Boolean).join(", "))}</span></td><td class="n">${rs.map(x=>esc(qrYears(x.model_years))).join("<br>")}</td><td class="n">${(new Set(lens).size===1?[lens[0]]:lens).map(esc).join("<br>")}</td><td class="amt">${rs.map(deal).join("<br>")}</td></tr>`
+      + (y?`<tr class="why"><td colspan="4">${esc(y.short)}${more&&y.rest?` ${esc(y.rest)}`:""}${y.rest?` <button type="button" class="linkbtn" data-qrmore="${esc(id)}" aria-expanded="${more}" aria-label="${more?"Less":"More"} about the ${esc(k)}">${more?"Less":"More"}</button>`:""}</td></tr>`:""); }).join("");
+  const every=[Array.isArray(bind)&&bind.length===1&&bind[0]==="yes"?"Bindings mounted":"", num(s.maxPrice)!=null?`under ${money(s.maxPrice)}`:"", s.zip&&r!=null?`within ${r.toLocaleString("en-US")} mi${s.shipOutside?" or shipped":" counts as near you"}`:""].filter(Boolean).join(", ");
+  return `<table class="qr"><thead><tr><th>Ski</th><th>Years</th><th>Length</th><th>Deal at</th></tr></thead><tbody>${rows}</tbody></table>
+    <p class="foot">${every?`${esc(every[0].toUpperCase()+every.slice(1))}. `:""}Deal at is ${thr}% under your fair price, shipping counted. List ${esc(listVer()||"(no version)")}.</p>`;
+}
+function qrPlain(s){
+  const kd=kindOf(s), kf=Array.isArray(kd.filters)?kd.filters:[], bits=kindLimitBits(s), m=MK.get(s.id)||marketFor(s), thr=num(s.dealPct)??RULES.dealPctDefault, r=num(s.radiusMi);
+  const typed=String(s.notes||"").match(/^Quick search typed by Cameron: "([^"]*)"/), notes=typed?`You typed: ${typed[1]}`:String(s.notes||"");
+  const deal=isTable(s)?`${thr}% under your fair-price list, which has no rows for it${FAIR?"":" (the list hasn't loaded)"}`:s.pricing==="per-item"?`${thr}% under each model's fair used price`:m.value?`${money(m.value*(1-thr/100))} or less (${thr}% under ${money(m.value)})`:`${thr}% under the median, once listings come in`;
+  const where=s.zip?(r!=null?`within ${r.toLocaleString("en-US")} mi of ${s.zip}${s.shipOutside?", or shipped":" counts as near you"}`:`near ${s.zip}`):"nationwide";
+  const rows=[["Looking for", s.name||s.keywords], ["Years", yearSpan(s)], ["Miles", !kf.length||kf.includes("miles") ? (num(s.maxMiles)!=null?`up to ${miles(s.maxMiles)}`:"any") : ""], ["Limits", bits.join("; ")], ["Deal at", deal], ["Ceiling", num(s.maxPrice)!=null?money(s.maxPrice):""], ["Where", where], ["Skips", s.exclude], ["Rules", notes]].filter(x=>x[1]);
+  return `<dl class="terms">${rows.map(([k,v],i)=>`<dt>${k}</dt><dd>${i?esc(v):`<strong>${esc(v)}</strong>`}</dd>`).join("")}</dl>`;
+}
+function renderQuickRef(){
+  const el=$("quickRef"), s=current(), all=isAll(), on=searches.filter(isOn), groups=!all && s && isTable(s) ? modelGroups(s) : [];
+  if(all ? !on.length : !s){ el.hidden=true; el.innerHTML=qrHtml=""; return; }
+  const brief=all ? on.map(x=>x.name).join(", ") : groups.length ? groups.map(([k,rs])=>rs[0].model||k).join(", ") : s.keywords||"";
+  const slot=!all && s.quiverSlot ? `<p class="slot"><span>Quiver slot</span> ${esc(s.quiverSlot)}</p>` : "";
+  const html=`<summary><span class="t">What we're looking for</span><span class="m">${esc(brief)}</span></summary>${slot}${all?qrAll(on):groups.length?qrTable(s,groups):qrPlain(s)}`;
+  el.hidden=false;
+  if(html===qrHtml) return;  // the page re-renders every minute; leave an unchanged box (and its focus) alone
+  qrHtml=html;
+  el.innerHTML=`<details${qrOpen?" open":""}>${html}</details>`;
+}
+// Folding is remembered; toggle doesn't bubble, so it is caught on the way down.
+$("quickRef").addEventListener("toggle",e=>{ if(e.target.open===qrOpen) return; qrOpen=e.target.open; try{ localStorage.setItem("ds.qref", qrOpen?"1":"0"); }catch(x){} }, true);
+$("quickRef").addEventListener("click",e=>{
+  const m=e.target.closest("[data-qrmore]"); if(m){ const k=m.dataset.qrmore; if(!qrMore.delete(k)) qrMore.add(k); renderQuickRef(); const n=[...$("quickRef").querySelectorAll("[data-qrmore]")].find(x=>x.dataset.qrmore===k); if(n) n.focus({preventScroll:true}); return; }
+  const g=e.target.closest("[data-qrgo]"); if(g){ selected=g.dataset.qrgo; try{ localStorage.setItem("ds.sel",selected); }catch(x){} openPanel=null; render(); }
+});
+// The line under the search pills: when the search runs, and its panels. What it looks for is in the box below (v2.15).
 function renderSubline(){
   const el=$("subline"), s=current();
   if(!searches.length){ el.innerHTML=""; el.hidden=true; return; }
   if(isAll()){ el.innerHTML=""; el.hidden=true; return; }
   el.hidden=false;
-  const m=MK.get(s.id)||marketFor(s), thr=num(s.dealPct)??RULES.dealPctDefault, run=lastRunFor(s.id);
-  const kb=kindLimitBits(s).map(x=>` · ${esc(x)}`).join(""), kd=kindOf(s);
-  const one=`${s.pricing==="per-item"?`${thr}% under fair used`:m.value?`${thr}% under ${money(m.value)}`:`${thr}% under the median, once listings come in`}${s.maxPrice?` · under ${money(s.maxPrice)}`:""}${yearSpan(s)?` · ${yearSpan(s)}`:""}${num(s.maxMiles)!=null?` · up to ${miles(s.maxMiles)}`:""}${kb}${s.zip?` · near you within ${esc(s.radiusMi??"any")} mi${kd.nearFirst?", pickup first":""}`:""}`;
+  const run=lastRunFor(s.id);
   const sched=isOn(s) ? `<span>${esc(schedText(s))}</span>` : `<span class="offnote">Off: nothing is searched or refreshed${run?`, last run ${esc(ago(run.at))}`:""}</span>${canWrite?`<button type="button" class="linkbtn" data-turnon="${esc(s.id)}">Turn it on</button>`:""}`;
-  el.innerHTML=`<span>${one}</span>${sched}<button type="button" class="linkbtn" data-panel="details" aria-expanded="${openPanel==="details"}" aria-controls="summary">Search details</button>${canWrite?`<button type="button" class="linkbtn" data-panel="paste" aria-expanded="${openPanel==="paste"}" aria-controls="paste">Add listings by hand</button>`:""}`;
+  el.innerHTML=`${sched}<button type="button" class="linkbtn" data-panel="details" aria-expanded="${openPanel==="details"}" aria-controls="summary">Search details</button>${canWrite?`<button type="button" class="linkbtn" data-panel="paste" aria-expanded="${openPanel==="paste"}" aria-controls="paste">Add listings by hand</button>`:""}`;
 }
 function renderListings(){
   loadF();
@@ -2231,7 +2338,7 @@ function renderListings(){
   if(searchesLoaded && !searches.length && openPanel==null) openPanel="new";
   $("quickBox").hidden=openPanel!=="new"; $("tNew").setAttribute("aria-expanded", String(openPanel==="new")); $("tNew").hidden=!canWrite;
   if(openPanel==="new" && !$("quickKind").children.length){ if(!quickPicked) quickKind=guessKind($("quickText").value); renderQuickKind(); }
-  renderSubline(); renderSummary(s);
+  renderSubline(); renderSummary(s); renderQuickRef();
   $("paste").hidden=!(openPanel==="paste" && s && !isAll() && canWrite);
   if(s) $("pasteGo").textContent=`Add to ${s.name}`;
   $("lgrid").hidden=!ss.length;
@@ -2795,6 +2902,7 @@ function renderKindFields(k, v){
   const kf=Array.isArray(kd.filters)?kd.filters:[], showY=!kf.length || kf.includes("year"), showM=!kf.length || kf.includes("miles");
   $("e_minYear").closest("label").hidden=!showY; $("e_maxYear").closest("label").hidden=!showY; $("e_maxMiles").closest("label").hidden=!showM;
   $("e_vlimits").hidden=!showY && !showM;
+  $("e_slotWrap").hidden=!kd.models;  // v2.15: only skis have a quiver slot
   let h="";
   const tRows=(v && isTable(v) && kindKey(v)===k) ? fairRows(v) : null;
   if(kd.models && tRows) h+=`<div class="limset"><span class="limh">Models<span class="hint">From your fair-price list. Send an updated list in the build chat to change them.</span></span><p class="note" id="e_tmodels">${tRows.length?esc(fairModels(v).join(", "))+` (${tRows.length} versions; prices are on the Searches tab)`:"The list has no rows for this search yet."}</p></div>`;
@@ -2816,7 +2924,7 @@ function openEditor(s){
   editingId=s?.id||null; delArmed=false; edSearch=s||null;
   $("edTitle").textContent=s?"Edit search":"New search";
   const v=s||{dealPct:RULES.dealPctDefault, alerts:"deals", active:true, zip:searches[0]?.zip||"", radiusMi:150, shipOutside:true, autoSites:true, sources:[]};
-  $("e_name").value=v.name||""; $("e_keywords").value=v.keywords||""; $("e_exclude").value=v.exclude||""; $("e_category").value=v.category||"";
+  $("e_name").value=v.name||""; $("e_keywords").value=v.keywords||""; $("e_exclude").value=v.exclude||""; $("e_category").value=v.category||""; $("e_slot").value=v.quiverSlot||"";
   const ek=s?kindKey(s):"other";
   $("e_kind").innerHTML=Object.entries(KINDS).map(([k,x])=>`<option value="${esc(k)}">${esc(x.label||k)}</option>`).join(""); $("e_kind").value=ek; renderKindFields(ek, s);
   $("e_pricing").value=v.pricing==="per-item"?"per-item":"median";
@@ -2871,6 +2979,7 @@ $("editor").addEventListener("submit", async e=>{
   const kk=$("e_kind").value, kdS=KINDS[kk]||KINDS_FALLBACK.other;
   body.kind=kk;
   if(kdS.models) body.models=($("e_models")?.value||"").split(/\n+/).map(x=>x.trim().replace(/\s+/g," ")).filter(Boolean).slice(0,20);
+  if(kdS.models) body.quiverSlot=$("e_slot").value.trim().replace(/\s+/g," ")||null;
   if(specDefs(kdS).length){ const lim={};
     document.querySelectorAll("#e_klimits [data-lim]").forEach(i=>{ const [key,end]=i.dataset.lim.split(":"), v=num(i.value); if(v!=null){ lim[key]=lim[key]||{}; lim[key][end]=v; } });
     (kdS.limits||[]).forEach(key=>{ const d=specDef(kdS,key); if(!d || (d.type!=="choice" && d.type!=="flag")) return;

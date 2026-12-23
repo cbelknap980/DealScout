@@ -546,7 +546,7 @@ def fill_specs(l, s):
 #   and it isn't a rental version, (3) the length, when known, is one of the row's match_lengths_cm and (4) the
 #   model year, when known, is inside the row's model_years. Since v2.14 (rules v1.17) a stated length the model
 #   isn't made in, within the kind's parse.lengthRoundCm (1) of a length on a row, fits that row with the length
-#   held as not confirmed: a Bent 100 "180" may be a rounded 179. Since v2.14.1 (rules v1.18) not when the ad's note
+#   held as not confirmed: a Bent 100 "180" may be a rounded 179. Since v2.15.1 (rules v1.18) not when the ad's note
 #   names one of the row's exclude_keywords ("Sold as Bent Chetler 100 180"): that is the other build at its own
 #   length, and it fits no row. A named model that fits no row gets refRow "none" and
 #   is outside the search. With the year unknown and several rows left, the lowest fair price is used (refPrice)
@@ -761,7 +761,7 @@ def fair_match(l, s, rows=None):
             if not near:
                 want = sorted(set().union(*[r["lengths"] for r in keep]))
                 return none(f"{int(L)} cm is not a length on the table ({', '.join(map(str, want))})")
-            # v2.14.1: unless the ad's own text names a build the row rules out. Then the odd length is that build's
+            # v2.15.1: unless the ad's own text names a build the row rules out. Then the odd length is that build's
             # own length, not a rounded one: on Dec 22 three Facebook ads titled "Bent 100 180 cm" said "Bent Chetler
             # 100" in the ad, and 180 is a Bent Chetler 100 length.
             note_flat = _flat(_toks(l.get("note") or ""))
@@ -2706,7 +2706,7 @@ def cmd_prices(st, argv):
         # A keyword of several words is quoted, so "bent 100" is that phrase and not any ad with both words in it.
         qq = [f'"{k}"' if " " in k else k for k in q]
         # v2.13: the combined query makes a URL too long for the cloud reader, and <area>.craigslist.org/search/sss
-        # drops the query on its redirect. v2.14.1: searches with few words share a query (craigslist_groups).
+        # drops the query on its redirect. v2.15.1: searches with few words share a query (craigslist_groups).
         print("  Craigslist, each OR query below once per area (searches whose words fit share one), at https://www.craigslist.org/search/area/<area>?cat=sss&query=<the query url-encoded>:")
         for sids, sq in craigslist_groups(ss, due):
             print(f"    {' + '.join(sids)}: (" + "|".join(sq) + ")")
@@ -2714,7 +2714,7 @@ def cmd_prices(st, argv):
         print("  one at a time elsewhere: " + " · ".join(q))
 
 
-# v2.14.1: the largest Craigslist OR query the cloud reader has read: 6 keywords, 139 characters URL-encoded (Carvers
+# v2.15.1: the largest Craigslist OR query the cloud reader has read: 6 keywords, 139 characters URL-encoded (Carvers
 # on Dec 16). One of 8 keywords failed on Dec 17, and 4 queries per area (24 reads) hit the reader's rate limit on Dec 22.
 CL_QUERY_MAX_WORDS, CL_QUERY_MAX_CHARS = 6, 140
 
@@ -2722,7 +2722,7 @@ CL_QUERY_MAX_WORDS, CL_QUERY_MAX_CHARS = 6, 140
 def craigslist_groups(ss, due):
     """The Craigslist OR queries for the due table searches: each search's keywords, phrases quoted, with searches
     packed together while a query stays within CL_QUERY_MAX_WORDS and CL_QUERY_MAX_CHARS, so a read covers more
-    than one search (v2.14.1). A search too big to share keeps a query of its own. Returns [(search ids, words)]
+    than one search (v2.15.1). A search too big to share keeps a query of its own. Returns [(search ids, words)]
     in searches.json order."""
     from urllib.parse import quote
     own = []
