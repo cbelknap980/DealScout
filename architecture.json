@@ -1,6 +1,6 @@
 {
  "title": "Two collectors and the page share one private data repo and one rules record",
- "version": "2.16",
+ "version": "2.16.1",
  "builtFrom": "index.html + js/github-db.js, manifest.webmanifest, collectors/cloud.md and pc.md, tools/ds.py and run_now.py, rules.json v1.19 and fair-prices.json (list 2026-12-21 r3), as of Dec 23",
  "updatedAt": "2026-12-23",
  "columns": [
@@ -295,7 +295,7 @@
    "order": 3,
    "kind": "job",
    "name": "Run now starter",
-   "summary": "GitHub workflow in the data repo; starts the cloud run when Cameron taps Run now, and that starts the PC run",
+   "summary": "GitHub workflow in the data repo; with a start key saved, starts the cloud run when Cameron taps Run now, and that starts the PC run",
    "does": "The page can only save a request, so a GitHub workflow in dealscout-data runs whenever searches.json or heartbeat.json changes. It asks ds.py which collectors an open Run now request should start, waits 20 seconds so several searches tapped in a row share one start, and starts the cloud collector through its scheduled task's API trigger. The PC collector's task has no API trigger, so the cloud run starts it as its first step; when only the PC is wanted, the cloud run is started just for that. A request starts a collector once; nothing starts while that collector looks busy or its scheduled run is minutes away, and a request made during a run is looked at again when the run checks in. It records how each start went in heartbeat.json (cloudStart, pcStart), and the page shows it under the search. The PC run still needs the computer on with the Claude app open.",
    "code": "dealscout-data/.github/workflows/run-now.yml, tools/run_now.py, ds.py start_plan(), collectors/cloud.md START THE PC",
    "reads": [
@@ -311,7 +311,8 @@
    "rules": [
     "One start per collector per request; the workflow never repeats a failed start, but a later cloud run tries a failed PC start again while the request is open",
     "A search a collector ran under schedule.runNow.gapHours (3) ago doesn't start it",
-    "The cloud task's start key is a secret of the data repo (CLOUD_START_KEY) and can only start that task; without it the next scheduled cloud run answers the request and starts the PC"
+    "The cloud task's start key is a secret of the data repo (CLOUD_START_KEY) and can only start that task; without it the next scheduled cloud run answers the request and starts the PC",
+    "When Cameron writes \"run now\" in the chat, ds.py runnow saves the same request for every search that is on and the chat starts both runs"
    ],
    "keywords": [
     "run now",
