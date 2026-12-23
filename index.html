@@ -462,6 +462,13 @@ body.sheet-open{overflow:hidden}
 .meta .why{flex-basis:100%;color:var(--fg);background:var(--sunk);border-radius:8px;padding:8px 10px;font-size:13.5px;line-height:1.45}
 .meta .hist{flex-basis:100%;font-family:var(--mono);font-size:13px;color:var(--fg)}
 .meta .hbtn{font-size:14px}
+/* v2.18: the boot & binding check line */
+.meta .boot{flex-basis:100%;color:var(--fg);line-height:1.45}
+.boot .bl{font-weight:600}
+.boot .bl.ok{color:var(--good)}
+.boot .bl.warn{color:var(--warn)}
+.boot .bl.bad{color:var(--bad)}
+.boot .shop{color:var(--muted)}
 .meta .track{flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;color:var(--fg)}
 .meta .track .due,.linkbtn.due{color:var(--accent)}
 .tb{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:2px 10px;font:600 12.5px var(--body);color:var(--head);cursor:pointer}
@@ -815,7 +822,7 @@ table.qr .rk{color:var(--accent);font-family:var(--display);margin-right:4px}
 </div>
 
 <div class="scrim" id="scrim" hidden></div>
-<dialog class="cmpdlg" id="cmpDlg" aria-labelledby="cmpTitle"><div class="cmpbox"><div class="cmphead"><h2 id="cmpTitle">Side by side</h2><button type="button" class="btn" data-cmpclose="1">Close</button></div><div class="cmpwrap" id="cmpBody"></div><p class="note">Green marks the lowest total cost, the furthest under fair and the closest. Total cost counts shipping, estimated when the ad doesn't show it.</p></div></dialog>
+<dialog class="cmpdlg" id="cmpDlg" aria-labelledby="cmpTitle"><div class="cmpbox"><div class="cmphead"><h2 id="cmpTitle">Side by side</h2><button type="button" class="btn" data-cmpclose="1">Close</button></div><div class="cmpwrap" id="cmpBody"></div><p class="note">Green marks the lowest total cost, the furthest under fair and the closest. Total cost counts shipping, estimated when the ad doesn't show it, and a likely binding remount.</p></div></dialog>
 <div class="toast" id="toast" hidden></div>
 
 <script>
@@ -842,7 +849,7 @@ const RULES = {
 let RULES_DOC = null;
 let FAIR = null;  // v2.9: fair-prices.json, the fair-price list the table searches are priced from (read only)
 const TABS = ["listings","searches","sites","checks","how"];
-const PAGE_VERSION = "2.15";
+const PAGE_VERSION = "2.18";
 let ARCH = null, archState = "loading";
 const EMPTY = document.getElementById("empty").outerHTML;
 const $ = id => document.getElementById(id);
@@ -1320,6 +1327,32 @@ function outsideText(l, s, sc){
   return sc.outside.map(k=>!["year","miles","price","ship"].includes(k)?specOutsideText(l,s,k):k==="year"?(y=>lo!=null && y.hi<lo?`${spanTxt(y.lo,y.hi)} is older than ${lo}`:`${spanTxt(y.lo,y.hi)} is newer than ${ordered(num(s.minYear),num(s.maxYear))[1]}`)(modelYears(l)):k==="miles"?`${miles(l.miles)} is over ${miles(s.maxMiles)}`:k==="price"?`${money(sc.cost)} is over your ${money(sc.ceiling)} ceiling`:`${Math.round(sc.homeDist).toLocaleString("en-US")} mi away and doesn't ship`).join("; ");
 }
 // Hidden from the open list: outside the search's limits and not marked watching or contacted.
+/* ---------- boot & binding check (v2.18, rules v1.21) ----------
+   ds.py works the check out (boot_fit(): Cameron's boot and the binding table in rules.json bootCheck against the ad's
+   binding, mounted sole length, brake and holes) and saves the result on the listing as bootFit {status, est, why, notes,
+   add}. The page only shows it and counts bootFit.add (a likely remount) in the cost, so a card and an email can't differ. */
+const BOOT_CLS={fits:"ok", heel:"warn", remount:"bad", unknown:""};
+function bootCfg(){ const b=RULES_DOC?.bootCheck; return (b && typeof b==="object") ? b : null; }
+function bootOf(l){ return (l && l.bootFit && typeof l.bootFit==="object" && l.bootFit.status) ? l.bootFit : null; }
+function bootAdd(l){ return bootCfg() ? num(bootOf(l)?.add) || 0 : 0; }
+// No result yet, or a saved cost that isn't the rules' remount cost now: no deal until ds.py checks it again (ds boot).
+function bootStale(l, s){
+  if(!bootCfg() || kindKey(s)!=="skis" || specsOf(l).bindings==="none") return false;
+  const c=num(bootCfg().remountCost), a=bootAdd(l);
+  return !bootOf(l) || (!!a && c!=null && a!==c);
+}
+function bootLabel(f){ return String(bootCfg()?.labels?.[f.status] || f.status) + (f.est?" (est.)":""); }
+function bootAsk(){ const c=bootCfg(), b=c?.boot||{}; return String(c?.askSeller||"").replace("{bsl}", b.bslMm??"").replace("{sole}", b.sole||""); }
+// The line on a ski listing: result, cost added, why, notes, the question for the seller when it's Unknown, the shop line.
+function bootHtml(l, s, tag){
+  if(!bootCfg() || kindKey(s)!=="skis" || l.gone || l.pastedOnly) return "";
+  const f=bootOf(l), wrap=x=>`<${tag||"span"} class="boot">${x}</${tag||"span"}>`, name=tag?"":"Boot &amp; binding check: ";
+  if(!f) return wrap(`${name}<span class="shop">${specsOf(l).bindings==="none"?"flat, no bindings to check":"worked out on the next run"}</span>`);
+  const bits=[f.why, ...(Array.isArray(f.notes)?f.notes:[])].filter(Boolean).map(esc);
+  const ask=f.status==="unknown" && bootAsk() ? ` Ask the seller: “${esc(bootAsk())}”` : "";
+  const shop=bootCfg().shopNote ? ` <span class="shop">${esc(bootCfg().shopNote)}.</span>` : "";
+  return wrap(`${name}<span class="bl ${BOOT_CLS[f.status]||""}">${esc(bootLabel(f))}</span>${f.add?` (+${money(f.add)})`:""}. ${bits.length?bits.join(". ")+".":""}${ask}${shop}`);
+}
 function outsideHidden(l, sc){ return sc.outside.length>0 && (l.status||"new")==="new"; }
 function marketFor(s){
   if(s.pricing==="per-item") return {value:null, perItem:true, basis:s.priceList?"each listing against its row on your fair-price list":"each listing against its own model's fair used price"};
@@ -1360,17 +1393,22 @@ function score(l, s){
   const est = num(kd.shipEstimate), shipCost = num(l.shipCost);
   const shipIn = r!=null && !!s.zip && (homeDist!=null ? homeDist > r : l.ships===true);
   const shipEst = (est && shipIn && l.ships!==false && shipCost==null) ? est : null;
-  const cost = price==null ? null : price + (shipCost!=null ? shipCost : (shipEst||0));
+  // v2.18 (same as ds.py score()): paid is the price with shipping; cost adds a likely remount from the boot & binding
+  // check. The ceiling and how hard the ad is checked still go by paid.
+  const paid = price==null ? null : price + (shipCost!=null ? shipCost : (shipEst||0));
+  const remount = paid==null || kindKey(s)!=="skis" ? 0 : bootAdd(l);
+  const cost = paid==null ? null : paid + remount;
   const pct = (ref && cost!=null) ? (ref - cost) / ref : null;
+  const pctPaid = (ref && paid!=null) ? (ref - paid) / ref : null;
   const thr = (num(s.dealPct) ?? RULES.dealPctDefault) / 100;
   const ceiling = num(s.maxPrice);
   const underMarket = pct!=null && pct >= thr;
-  const underCeiling = ceiling==null ? true : (cost!=null && cost <= ceiling);
+  const underCeiling = ceiling==null ? true : (paid!=null && paid <= ceiling);
   const reachable = !(s.shipOutside && r!=null && homeDist!=null && homeDist > r && l.ships===false);
   const brandedTitle = branded(l) && s.allowBranded!==true;
   const verified = l.verified!==false;
   const chk = l.check || {};
-  const exceptional = pct!=null && (pct >= RULES.exceptionalPct/100 || (pct >= RULES.exceptionalPrivatePct/100 && l.sellerType==="private"));
+  const exceptional = pctPaid!=null && (pctPaid >= RULES.exceptionalPct/100 || (pctPaid >= RULES.exceptionalPrivatePct/100 && l.sellerType==="private"));
   const needLevel = exceptional ? 3 : 2;
   const checkPassed = chk.status==="passed" && Number(chk.level||0) >= needLevel;
   const checkFailed = chk.status==="failed";
@@ -1379,12 +1417,12 @@ function score(l, s){
   const fresh = hoursSince(confirmedAt) <= RULES.priceFreshHours + cycleHours(s);
   const live = !l.gone;
   const outside = itemOutside(l, s);
-  if(ceiling!=null && cost!=null && cost>ceiling) outside.push("price");
+  if(ceiling!=null && paid!=null && paid>ceiling) outside.push("price");
   if(!reachable) outside.push("ship");
   const fits = !outside.length;
   // v2.13 (same as ds.py score()): holds keep a deal-priced table listing a lead until its row is settled, and a
   // listing priced from an older list can't be a deal until ds.py re-prices it.
-  const table = isTable(s), holds = tableHolds(l, s, homeDist, r), stale = stampStale(l, s);
+  const table = isTable(s), holds = tableHolds(l, s, homeDist, r), stale = stampStale(l, s) || bootStale(l, s);
   // v2.17: a pair whose photos were never rated is held, and one rated damaged is never a deal, whatever its check says.
   if(needsCondition(l, s)) holds.push("condition");
   const cond = condOf(l, s), condBlocks = !!cond?.blocks && !isConfirmed(l), damaged = condBlocks && cond.damage.length>0;
@@ -1406,7 +1444,7 @@ function score(l, s){
   const chkAt = chk.at || "";
   const settled = chk.status==="caution" && hoursSince(chkAt) <= RULES.recheckCheckDays*24 && String(l.priceChangedAt||"") <= chkAt;
   const concern = lead && settled, reconfirm = lead && checkPassed && !fresh && !holds.length, photoWork = lead && (!checkPassed || holds.length>0) && !settled;
-  return {pct, ref, cost, isDeal, lead, concern, reconfirm, photoWork, checkFailed, confirmedAt, needLevel, brandedTitle, underMarket, underCeiling, ceiling, inRadius, radius:r, homeDist, fresh, outside, shipEst, nearFirst:!!kd.nearFirst, yearLead, alt, compGap, holds, stale, damaged};
+  return {pct, ref, cost, isDeal, lead, concern, reconfirm, photoWork, checkFailed, confirmedAt, needLevel, brandedTitle, underMarket, underCeiling, ceiling, inRadius, radius:r, homeDist, fresh, outside, shipEst, nearFirst:!!kd.nearFirst, yearLead, alt, compGap, holds, stale, damaged, paid, remount};
 }
 function openOf(s){ return listings.filter(l=>{ if(l.searchId!==s.id || l.status==="passed" || l.gone) return false; const sc=score(l,s); return probablyGone(l,s,sc)==null && !outsideHidden(l,sc); }); }
 
@@ -1623,7 +1661,7 @@ function fairHtml(s){
   return `<details class="srfair" data-fair="${id}"${fairOpen.has(s.id)?" open":""}>
     <summary>Fair prices <span>· list ${esc(listVer()||"(no version)")}, ${FAIR.rows.length} rows · ${rows.length} version${rows.length===1?"":"s"} of ${fairModels(s).length} model${fairModels(s).length===1?"":"s"}${prices.length?` · ${lo===hi?money(lo):`${money(lo)} to ${money(hi)}`}`:""}${flagged?` · ${flagged} where asks differ`:""}</span></summary>
     <div class="fwrap"><table class="fair"><thead><tr><th>Ski</th><th>Version</th><th>Model years</th><th>Lengths (cm)</th><th>Fair used</th><th>Deal at or under</th><th>Asking now</th><th>Gone</th></tr></thead><tbody>${body}</tbody></table></div>
-    <p class="note">Used with bindings. A deal is ${thr}% or more under the fair price, shipping counted. Only these models, versions and lengths belong in this search; anything else it finds goes to Outside search. Prices come from your list ${listVer()?`<strong>${esc(listVer())}</strong>`:"(no version recorded)"}${FAIR?.source?`, ${esc(FAIR.source)}`:""}: send an updated one in the build chat, which shows you what changes before it loads it.</p>
+    <p class="note">Used with bindings. A deal is ${thr}% or more under the fair price, shipping and any likely binding remount counted. Only these models, versions and lengths belong in this search; anything else it finds goes to Outside search. Prices come from your list ${listVer()?`<strong>${esc(listVer())}</strong>`:"(no version recorded)"}${FAIR?.source?`, ${esc(FAIR.source)}`:""}: send an updated one in the build chat, which shows you what changes before it loads it.</p>
     <p class="note">Market check, last ${MC_DAYS} days of this search's listings: Asking now is how many are up for each version and their asking prices before shipping; Gone is how many sold or came down and about how long they were listed. A version flags when the median ask is more than ${gap}% from your fair price with two or more asking. Ads that don't say the year count under the older version.</p>
   </details>`;
 }
@@ -1793,12 +1831,13 @@ function rateOf(l, s, sc){
   if(p>-RATING.highPct/100) return "high";
   return "over";
 }
-// The asking price at or under which a listing crosses the deal line, its shipping (real or estimated) counted.
+// The asking price at or under which a listing crosses the deal line, its shipping (real or estimated) and any likely
+// remount (v2.18) counted.
 function dealAt(l, s, sc){
   const price=num(l.price); if(!sc.ref || price==null || isBid(l) || sc.damaged) return null;
-  const ship=sc.cost!=null ? sc.cost-price : 0;
-  let x=Math.floor(sc.ref*(1-thrOf(s))-ship);
-  if(sc.ceiling!=null) x=Math.min(x, Math.floor(sc.ceiling-ship));
+  const extra=sc.cost!=null ? sc.cost-price : 0;
+  let x=Math.floor(sc.ref*(1-thrOf(s))-extra);
+  if(sc.ceiling!=null) x=Math.min(x, Math.floor(sc.ceiling-extra+(sc.remount||0)));
   return x>0 ? x : null;
 }
 function pctText(p, s){ const r=Math.round(p*100); return r>0?`${r}% under`:r<0?`${-r}% over`:(s?.pricing==="per-item"?"at fair price":"at market"); }
@@ -1808,10 +1847,11 @@ function bandText(s){
 }
 // The math behind a rating, shown when the label is tapped (hover notes don't work on a phone).
 function whyText(l, s, sc){
-  const price=num(l.price), ship=(sc.cost!=null && price!=null) ? sc.cost-price : 0, m=MK.get(s.id)||marketFor(s), at=dealAt(l,s,sc), k=rateOf(l,s,sc);
+  const price=num(l.price), ship=(sc.paid!=null && price!=null) ? sc.paid-price : 0, fix=sc.remount||0, m=MK.get(s.id)||marketFor(s), at=dealAt(l,s,sc), k=rateOf(l,s,sc);
   const basis = s.pricing==="per-item" ? `Fair used ${money(sc.ref)}${l.refBasis?` (${l.refBasis})`:""}` : `Market ${money(sc.ref)}${m.basis?` (${m.basis})`:""}`;
-  const cost = ship ? ` + ${money(ship)} shipping${sc.shipEst?" (estimate)":""} = ${money(sc.cost)}` : "";
-  const line = `Your deal line is ${Math.round(thrOf(s)*100)}% under${at?`: ${money(at)} or less asking${ship?" with that shipping":""}`:""}${sc.ceiling!=null?`, and under your ${money(sc.ceiling)} ceiling`:""}.`;
+  const cost = ship||fix ? `${ship?` + ${money(ship)} shipping${sc.shipEst?" (estimate)":""}`:""}${fix?` + ${money(fix)} likely remount`:""} = ${money(sc.cost)}` : "";
+  const withs = [ship?"that shipping":"", fix?"the remount":""].filter(Boolean).join(" and ");
+  const line = `Your deal line is ${Math.round(thrOf(s)*100)}% under${at?`: ${money(at)} or less asking${withs?` with ${withs}`:""}`:""}${sc.ceiling!=null?`, and under your ${money(sc.ceiling)} ceiling`:""}.`;
   const alt = sc.alt!=null ? ` If it is the newer version, fair is ${money(sc.alt)}.` : "";
   const chk = sc.damaged ? " Your fair prices are for a sound pair, so with this damage it is never a deal." : (k==="deal" && !sc.isDeal) ? " It counts as a checked deal once the ad, photos and seller pass the checks." : "";
   return `${basis}. Asking ${money(price)}${cost}: ${pctText(sc.pct,s)}. ${line}${alt}${chk} Bands: ${bandText(s)}.`;
@@ -2153,7 +2193,7 @@ function dealCard(r){
     <div class="dbody"><div class="dtop"><span class="amt">${money(l.price)}</span><span class="pill deal">${Math.round(sc.pct*100)}% under</span>${num(l.shipCost)?`<span class="note">+ ${money(l.shipCost)} ship</span>`:sc.shipEst?`<span class="note">+ ${money(sc.shipEst)} ship (est.)</span>`:""}</div>
     <h3>${esc(titleWithYear(l))}</h3><div class="note">${esc(where)}${s.pricing==="per-item"&&l.refPrice?` · fair used ${money(l.refPrice)}`:""}${sc.compGap!=null?` · comps differ (${money(l.compPrice)})`:""}</div>
     ${condHtml(l,s)?`<div class="note">${condHtml(l,s)}</div>`:""}
-    <div class="note">Price confirmed on the ad ${esc(ago(sc.confirmedAt))}</div></div></a>`;
+    <div class="note">Price confirmed on the ad ${esc(ago(sc.confirmedAt))}</div>${bootOf(l)&&bootCfg()?`<div class="note">Boot &amp; binding check: ${esc(bootLabel(bootOf(l)))}${sc.remount?` (+${money(sc.remount)}, counted)`:""}</div>`:""}</div></a>`;
 }
 function renderStrip(rows){
   const el=$("dealStrip");
@@ -2255,7 +2295,7 @@ function rowHtml(r){
   const holdTxt=(!off && sc.lead && sc.holds.length)?sc.holds.map(h=>HOLD_TEXT[h]||h).join(", "):"";
   const holdPill=holdTxt?`<span class="pill unv" title="${esc(`No deal alert until the ad or photos show ${holdTxt}.`)}">on hold</span>`:"";
   const holdNote=holdTxt?`<span class="away">no deal alert until the ad or photos show ${esc(holdTxt)}</span>`:"";
-  const stalePill=(!off && sc.stale)?`<span class="pill unv" title="Priced from an older version of your list. The next run re-prices it; until then it can't be a deal.">list changed</span>`:"";
+  const stalePill=(!off && sc.stale)?`<span class="pill unv" title="Priced from an older version of your list or boot check. The next run re-prices it; until then it can't be a deal.">list changed</span>`:"";
   const yearNote=(!off && sc.yearLead)?`<span class="away">a deal only if it is the newer version (fair ${money(sc.alt)}): ${adDiffers?`${esc(adDiffers.charAt(0).toLowerCase()+adDiffers.slice(1))}, so ask the seller`:sc.concern?(ys?`the photos show ${esc(spanTxt(ys.lo,ys.hi))}, so ask the seller which`:"the ad and photos don't show the year, so ask the seller"):"the year is being checked"}</span>`:"";
   const radiusNote=(sc.isDeal && sc.radius!=null && s.zip)?(sc.inRadius?`<span class="flag">near you</span>`:(sc.homeDist==null?`<span class="away">location unknown</span>`:`<span class="away">outside your ${Number(sc.radius).toLocaleString("en-US")} mi</span>`)):"";
   const unv=l.gone?`<span class="pill over">gone</span>`:pg!=null?`<span class="pill over" title="Nothing has shown this ad for ${pg} days though its site was read fine. It comes back if it shows up again.">probably gone</span>`:(l.verified===false?`<span class="pill unv">unverified</span>`:"");
@@ -2276,6 +2316,7 @@ function rowHtml(r){
   const freshTxt=l.gone?"":pg!=null?`<span class="away">not seen in ${pg} days</span>`:l.verified===false?`<span class="away">price not confirmed on the ad yet</span>`:checkedAt?`<span>price checked ${esc(ago(checkedAt))}</span>`:"";
   const ref=l.refPrice?`<span>fair used ${money(l.refPrice)}${l.refBasis?` (${esc(l.refBasis)})`:""}</span>`:"";
   const ship=num(l.shipCost)?`<span>+ ${money(l.shipCost)} shipping</span>`:sc.shipEst?`<span title="The ad shows no shipping price, so it's priced with the ${money(sc.shipEst)} estimate until it does">+ ${money(sc.shipEst)} shipping (estimate)</span>`:(l.ships===true?`<span>ships</span>`:"");
+  const fix=(!off && sc.remount)?`<span title="Counted in the cost, because the boot &amp; binding check says the bindings likely need a remount">+ ${money(sc.remount)} likely remount</span>`:"";
   // v2.6 specs the title doesn't already say: underfoot (≈ when read off the model name) and the binding type.
   const kd=kindOf(s), sp=specsOf(l), bt=specDef(kd,"bindingType");
   const specTxt=!specDefs(kd).length?"":(sp.waistMm!=null?`<span title="${sp.waistFrom==="model name"?"Read off the model name; the collector confirms it from the ad or the maker's spec":sp.waistFrom==="spec"?"The maker's published width for this model":"From the ad"}">${sp.waistFrom==="model name"?"≈":""}${esc(sp.waistMm)} mm underfoot</span>`:"")
@@ -2288,7 +2329,7 @@ function rowHtml(r){
     <div class="price"><span class="amt">${money(l.price)}</span>${wasHtml}${pb.pill}${pb.sub}</div>
     <div class="title">${r.nw?'<span class="newtag">New</span>':""}${lead}${l.url?`<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(titleWithYear(l))}</a>`:esc(titleWithYear(l))}</div>
     ${actsHtml(l)}
-    <div class="meta">${photos}${freshPill}${unv}${outPill}${yearPill}${holdPill}${stalePill}${compPill}${tb}${ckLabel}${isAll()?`<span>${esc(s.name)}</span>`:""}<span>${esc(site(l.source).name)}</span>${l.miles?`<span class="num">${miles(l.miles)}</span>`:""}<span>${esc(l.location||"")}</span>${distTxt}${specTxt}${ship}<span>${esc(l.seller||"")}${l.sellerType?` (${esc(l.sellerType)})`:""}</span>${ref}${change}${hist.btn}<span>${esc(listedText(l))}</span>${freshTxt}${why}${hist.body}${outNote}${yearNote}${holdNote}${radiusNote}${trackHtml(l)}${condHtml(l,s)}${lnote}${ckNote}</div>
+    <div class="meta">${photos}${freshPill}${unv}${outPill}${yearPill}${holdPill}${stalePill}${compPill}${tb}${ckLabel}${isAll()?`<span>${esc(s.name)}</span>`:""}<span>${esc(site(l.source).name)}</span>${l.miles?`<span class="num">${miles(l.miles)}</span>`:""}<span>${esc(l.location||"")}</span>${distTxt}${specTxt}${ship}${fix}<span>${esc(l.seller||"")}${l.sellerType?` (${esc(l.sellerType)})`:""}</span>${ref}${change}${hist.btn}<span>${esc(listedText(l))}</span>${freshTxt}${why}${hist.body}${outNote}${yearNote}${holdNote}${radiusNote}${trackHtml(l)}${condHtml(l,s)}${off?"":bootHtml(l,s)}${lnote}${ckNote}</div>
   </article>`;
 }
 // Gallery view (v2.12): one card per listing, photo first.
@@ -2304,7 +2345,7 @@ function cardHtml(r){
     <div class="gbody">
       <div class="gtop"><span class="amt">${money(l.price)}</span>${pb.pill}${pb.sub}</div>
       <div class="title">${r.nw?'<span class="newtag">New</span>':""}${lead}${l.url?`<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(titleWithYear(l))}</a>`:esc(titleWithYear(l))}</div>
-      <div class="meta">${isAll()?`<span>${esc(s.name)}</span>`:""}<span>${esc(where)}</span>${spec?`<span>${esc(spec)}</span>`:""}<span>${esc(listedText(l))}</span>${(!off&&freshListed(l))?'<span class="pill ok">listed today</span>':""}${ckl}${l.gone?'<span class="pill over">gone</span>':pg!=null?'<span class="pill over">probably gone</span>':""}${(whyOpen.has(l.id)&&!off&&sc.pct!=null)?`<span class="why">${esc(whyText(l,s,sc))}</span>`:""}${condHtml(l,s,true)}${trackHtml(l)}</div>
+      <div class="meta">${isAll()?`<span>${esc(s.name)}</span>`:""}<span>${esc(where)}</span>${spec?`<span>${esc(spec)}</span>`:""}<span>${esc(listedText(l))}</span>${(!off&&freshListed(l))?'<span class="pill ok">listed today</span>':""}${ckl}${l.gone?'<span class="pill over">gone</span>':pg!=null?'<span class="pill over">probably gone</span>':""}${(whyOpen.has(l.id)&&!off&&sc.pct!=null)?`<span class="why">${esc(whyText(l,s,sc))}</span>`:""}${condHtml(l,s,true)}${off?"":bootHtml(l,s)}${trackHtml(l)}</div>
       ${actsHtml(l)}
     </div>
   </article>`;
@@ -2401,7 +2442,7 @@ function qrTable(s, groups){
       + (y?`<tr class="why"><td colspan="4">${esc(y.short)}${more&&y.rest?` ${esc(y.rest)}`:""}${y.rest?` <button type="button" class="linkbtn" data-qrmore="${esc(id)}" aria-expanded="${more}" aria-label="${more?"Less":"More"} about the ${esc(k)}">${more?"Less":"More"}</button>`:""}</td></tr>`:""); }).join("");
   const every=[Array.isArray(bind)&&bind.length===1&&bind[0]==="yes"?"Bindings mounted":"", num(s.maxPrice)!=null?`under ${money(s.maxPrice)}`:"", s.zip&&r!=null?`within ${r.toLocaleString("en-US")} mi${s.shipOutside?" or shipped":" counts as near you"}`:""].filter(Boolean).join(", ");
   return `<table class="qr"><thead><tr><th>Ski</th><th>Years</th><th>Length</th><th>Deal at</th></tr></thead><tbody>${rows}</tbody></table>
-    <p class="foot">${every?`${esc(every[0].toUpperCase()+every.slice(1))}. `:""}Deal at is ${thr}% under your fair price, shipping counted. List ${esc(listVer()||"(no version)")}.</p>`;
+    <p class="foot">${every?`${esc(every[0].toUpperCase()+every.slice(1))}. `:""}Deal at is ${thr}% under your fair price, shipping and any likely binding remount counted. List ${esc(listVer()||"(no version)")}.</p>`;
 }
 function qrPlain(s){
   const kd=kindOf(s), kf=Array.isArray(kd.filters)?kd.filters:[], bits=kindLimitBits(s), m=MK.get(s.id)||marketFor(s), thr=num(s.dealPct)??RULES.dealPctDefault, r=num(s.radiusMi);
@@ -2602,6 +2643,7 @@ function cmpHtml(){
   return `<table class="cmp"><thead><tr><th scope="col"><span class="vh">Listing</span></th>${rows.map(r=>`<th scope="col">${thumbHtml(r.l,"cthumb")}<a href="${esc(r.l.url||"#")}" target="_blank" rel="noopener">${esc(titleWithYear(r.l))}</a><button type="button" class="linkbtn" data-cmprm="${esc(r.l.id)}" aria-label="Remove from compare">Remove</button></th>`).join("")}</tr></thead><tbody>
     ${line("Asking", r=>`<td class="amt">${money(r.l.price)}</td>`)}
     ${line("Shipping", r=>`<td>${ship(r)}</td>`)}
+    ${rows.some(r=>r.sc.remount)?line("Likely remount", r=>`<td>${r.sc.remount?money(r.sc.remount):"none"}</td>`):""}
     ${line("Total cost", (r,i)=>cell(cost[i]!=null?money(cost[i]):"",cost[i]!=null&&cost[i]===bc))}
     ${line("Rating", (r,i)=>cell(r.sc.pct!=null?`${esc(rateLabel(r.rate))}<br><span class="note">${esc(pctText(r.sc.pct,r.s))}</span>`:"none",pct[i]!=null&&pct[i]===bp))}
     ${line("Deal at", r=>{ const a=r.rate!=="deal"?dealAt(r.l,r.s,r.sc):null; return `<td>${r.rate==="deal"?"already under":a?money(a)+" or less":""}</td>`; })}
@@ -2613,6 +2655,7 @@ function cmpHtml(){
     ${line("Year", r=>{ const y=modelYears(r.l); return `<td>${y?esc(yearsTxt(y)):"not stated"}${r.sc.alt!=null?" (priced as the older version)":""}</td>`; })}
     ${rows.some(r=>condHtml(r.l,r.s)) ? line("Condition", r=>{ const c=condOf(r.l,r.s); return `<td>${c?.grade?`${esc(c.say)}${c.damage.length?` (${esc(c.damage.join(", "))})`:""}${[...c.seen, ...(c.notShown.length?[`not shown: ${c.notShown.join(", ")}`]:[])].map(x=>`<br><span class="note">${esc(x)}</span>`).join("")}`:"not rated yet"}</td>`; }) : ""}
     ${line("Specs", r=>`<td>${specs(r)}</td>`)}
+    ${bootCfg()&&rows.some(r=>kindKey(r.s)==="skis")?line("Boot &amp; binding check", r=>bootHtml(r.l,r.s,"td")||"<td></td>"):""}
     ${line("Seller", r=>`<td>${esc(r.l.seller||"")}${r.l.sellerType?` (${esc(r.l.sellerType)})`:""}</td>`)}
     ${line("Checks", r=>`<td>${ck(r)}</td>`)}
     ${line("Your mark", r=>`<td>${mark(r)}</td>`)}
