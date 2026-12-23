@@ -25,6 +25,8 @@ Commands (run `ds.py help` for the list):
   upsert '<json>' | upsert -       add or update listings (object or array)
   check <id> '<json>'              set a listing's legitimacy check
   gone <id> ["note"]               mark a listing sold or expired
+  graphics [<listing id> | "<model>"]   (v2.17) the year guide: which topsheet graphic goes with which model year, with
+                                   product photos to compare an ad's photos against (ski-graphics.json)
   signs [<site>]                   (v2.12.1) each site's live and gone signs for the LIVE TEST: every upsert of an ad
                                    you opened (lastChecked or verified true) carries "live", the control you saw
   alerted <id> [iso]               record that a deal email went out (refused unless ds score shows it READY, v2.13)
@@ -61,6 +63,7 @@ HEART = "heartbeat.json"  # v2.8: each collector's last check-in, so the page sh
 BEAT_RESULTS = ("worked", "nothing-due", "skipped", "running")
 REPLAY = ".ds-replay"  # present only while commit is replaying; if a run dies there, the next commit starts over
 FAIR = "fair-prices.json"  # v2.9: Cameron's fair-price table, one row per model and model-year group; build chats write it
+GRAPHICS = "ski-graphics.json"  # v2.17: which topsheet graphic goes with which model year; build chats write it
 COLLECTOR = os.environ.get("DS_COLLECTOR", "")  # "cloud" or "pc"
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -154,6 +157,10 @@ class Store:
     def fair(self):
         t = self.read(FAIR, {})
         return t if isinstance(t, dict) else {}
+
+    def graphics(self):
+        t = self.read(GRAPHICS, {})
+        return [m for m in ((t if isinstance(t, dict) else {}).get("models") or []) if isinstance(m, dict) and m.get("ski")]
 
     def listing_files(self):
         d = self.path("listings")
@@ -671,6 +678,45 @@ def fair_year(l):
     return title_year(ski_part(l.get("title"))) or title_year(l.get("title"))
 
 
+# v2.17: a photo often narrows the model year without naming one ("2024 or 2025": the same graphic two years running).
+# yearSpan [first, last] on a listing is what its photos show, from the year guide; year stays what the ad says.
+def clean_span(v):
+    """A yearSpan as [first, last], or None when it isn't one."""
+    if not isinstance(v, (list, tuple)) or len(v) != 2 or any(isinstance(x, bool) or num(x) is None for x in v):
+        return None
+    lo, hi = int(num(v[0])), int(num(v[1]))
+    return [lo, hi] if 1990 <= lo <= hi <= 2100 and hi - lo <= 15 else None
+
+
+def model_years(l):
+    """What is known about a listing's model year, or None: lo and hi (the years it can be), photo (the photos' span or
+    None), ad (the year recorded or in the title, or None) and clash (the ad's year is not one the photos show, so both
+    stay possible until the seller answers)."""
+    span, ad = clean_span(l.get("yearSpan")), fair_year(l)
+    if span is None and ad is None:
+        return None
+    if span is None:
+        return {"lo": ad, "hi": ad, "photo": None, "ad": ad, "clash": False}
+    if ad is None:
+        return {"lo": span[0], "hi": span[1], "photo": span, "ad": None, "clash": False}
+    if span[0] <= ad <= span[1]:
+        return {"lo": ad, "hi": ad, "photo": span, "ad": ad, "clash": False}
+    return {"lo": min(ad, span[0]), "hi": max(ad, span[1]), "photo": span, "ad": ad, "clash": True}
+
+
+def span_text(lo, hi):
+    return str(lo) if lo == hi else f"{lo} or {hi}" if hi == lo + 1 else f"{lo} to {hi}"
+
+
+def years_text(y):
+    """model_years() in words: "2025", "2024 or 2025 from the photos", or what the ad and the photos each say."""
+    if not y:
+        return "not known"
+    if y["clash"]:
+        return f"{y['ad']} in the ad but {span_text(*y['photo'])} in the photos"
+    return span_text(y["lo"], y["hi"]) + (" from the photos" if y["photo"] and y["ad"] is None else "")
+
+
 def _kw_hits(rows, flat):
     """Rows with a keyword in the text, each with the positions its keywords cover."""
     out = []
@@ -717,7 +763,9 @@ def _rental(title_flat, ski_flat, spans, cfg):
 def fair_match(l, s, rows=None):
     """Which table row prices a listing. None for a search with no table rows. Otherwise a dict: row (the row's id,
     "none" for a named model that fits no row, or None when the ad names no model and stays in unpriced), price,
-    alt (the highest fair price still possible while the year is unknown), basis and unknown (what isn't stated)."""
+    alt (the highest fair price still possible while the year is unknown), basis and unknown (what isn't stated).
+    yearOpen (v2.17) is true while the model year is still to be settled: nothing gives it, or the years the photos
+    leave possible sit on rows with different prices or partly off the table."""
     rows = fair_rows(s) if rows is None else rows
     if not rows:
         return None
@@ -779,13 +827,16 @@ def fair_match(l, s, rows=None):
             keep = fit
     else:
         unknown.append("length")
-    Y = fair_year(l)
+    Y = model_years(l)
     if Y is not None:
-        fit = [r for r in keep if r["years"] and r["years"][0] <= Y <= r["years"][1]]
+        fit = [r for r in keep if r["years"] and r["years"][0] <= Y["hi"] and r["years"][1] >= Y["lo"]]
         if not fit:
-            return none(f"{Y} is not a model year on the table")
+            return none(f"{years_text(Y)} is not a model year on the table")
         keep = fit
     priced = [r for r in keep if r["fair"]]
+    # v2.17: years that all sit on rows with one fair price count as settled ("2024 or 2025" on a 2024-2025 row).
+    open_ = Y is None or (Y["lo"] != Y["hi"] and (len({r["fair"] for r in keep}) != 1 or not all(
+        any(r["years"][0] <= y <= r["years"][1] for r in keep) for y in range(Y["lo"], Y["hi"] + 1))))
     if not priced:
         return {"row": None, "price": None, "alt": None, "basis": None, "unknown": unknown, "named": True}
     best = min(priced, key=lambda r: (r["fair"], r["id"]))
@@ -793,9 +844,9 @@ def fair_match(l, s, rows=None):
     raw = best["raw"]
     name = str(raw.get("ski") or raw.get("model") or "")
     ver = f"{raw.get('version') or 'table row'} {raw.get('model_years') or ''}".strip()
-    if Y is None and len(priced) > 1:
+    if open_ and (len(priced) > 1 or Y is not None):
         unknown.append("year")
-        basis = f"{name}: year unknown, priced as {ver}"
+        basis = f"{name}: year {'unknown' if Y is None else years_text(Y)}, priced as {ver}"
     else:
         basis = f"{name}, {ver}"
     if near_to is not None:
@@ -803,7 +854,7 @@ def fair_match(l, s, rows=None):
     elif "length" in unknown:
         basis += "; length not stated"
     return {"row": best["id"], "price": best["fair"], "alt": top if top > best["fair"] else None, "basis": basis,
-            "unknown": unknown, "named": True, "nearLength": near_to}
+            "unknown": unknown, "named": True, "nearLength": near_to, "yearOpen": open_}
 
 
 def stamp_of(m):
@@ -871,9 +922,13 @@ def item_outside(l, s):
     lo, hi = num(s.get("minYear")), num(s.get("maxYear"))
     if lo is not None and hi is not None and lo > hi:
         lo, hi = hi, lo
-    y, m, mx = num(l.get("year")), num(l.get("miles")), num(s.get("maxMiles"))
+    m, mx = num(l.get("miles")), num(s.get("maxMiles"))
+    ys = model_years(l) if clean_span(l.get("yearSpan")) else None  # v2.17: outside only when none of the years fits
+    y1 = y2 = num(l.get("year"))
+    if ys:
+        y1, y2 = ys["lo"], ys["hi"]
     out = []
-    if y is not None and ((lo is not None and y < lo) or (hi is not None and y > hi)):
+    if y1 is not None and ((lo is not None and y2 < lo) or (hi is not None and y1 > hi)):
         out.append("year")
     if m is not None and mx is not None and m > mx:
         out.append("miles")
@@ -914,7 +969,7 @@ def table_holds(l, s, m, home, r):
         return []
     sp = l.get("specs") or {}
     out = []
-    if fair_year(l) is None:
+    if m.get("yearOpen", fair_year(l) is None):
         out.append("year")
     L = num(sp.get("lengthCm"))
     row = next((x for x in FAIR_ROWS if x["id"] == m["row"]), None)
@@ -927,7 +982,97 @@ def table_holds(l, s, m, home, r):
     return out
 
 
-HOLD_TEXT = {"year": "the model year", "length": "the length", "bindings": "bindings mounted", "shipping": "that it ships"}
+HOLD_TEXT = {"year": "the model year", "length": "the length", "bindings": "bindings mounted", "shipping": "that it ships",
+             "condition": "its condition"}
+
+
+# ---------------------------------------------------------------- condition from the photos (v2.17, mirrors condOf() in index.html)
+def cond_cfg(s):
+    """The kind's condition scale (rules.json kinds.<kind>.condition: parts, grades, serious), or None when it has none."""
+    c = kind_of(s).get("condition")
+    return c if isinstance(c, dict) and c.get("grades") else None
+
+
+def _keyed(items):
+    return {str(x.get("key")): x for x in items or [] if isinstance(x, dict) and x.get("key")}
+
+
+def cond_of(l, s):
+    """What the photo check says about a listing's condition: None when its kind has no scale; else grade (None when no
+    check has rated it), say (the grade in words), blocks (the grade keeps it from being a deal), and the parts seen, not shown and damaged."""
+    cfg = cond_cfg(s)
+    if not cfg:
+        return None
+    c = (l.get("check") or {}).get("condition")
+    g = _keyed(cfg.get("grades")).get(str(c.get("grade"))) if isinstance(c, dict) else None
+    if not g:
+        return {"grade": None, "say": "", "blocks": False, "seen": {}, "notShown": [], "damage": []}
+    return {"grade": g["key"], "say": g.get("say") or g.get("label") or g["key"], "blocks": bool(g.get("blocks")), "seen": c.get("seen") or {},
+            "notShown": c.get("notShown") or [], "damage": c.get("damage") or []}
+
+
+def damage_text(keys, cfg):
+    ser = _keyed(cfg.get("serious"))
+    return ", ".join((ser.get(k) or {}).get("label") or k for k in keys)
+
+
+def condition_line(l, s):
+    """The PHOTOS line for a deal email and ds score: "Good condition, 2024 or 2025 from the photos · topsheets: light
+    scuffs near the tips · bases: clean · not shown: edges, sidewalls". None when the kind has no condition scale."""
+    cfg, c = cond_cfg(s), cond_of(l, s)
+    if not cfg:
+        return None
+    y = model_years(l)
+    yt = years_text(y) if y else "model year not known"
+    if not c["grade"]:
+        return f"condition not rated yet, {yt}"
+    parts = _keyed(cfg.get("parts"))
+    name = lambda k: str((parts.get(k) or {}).get("label") or k).lower()
+    bits = [c["say"] + (f" ({damage_text(c['damage'], cfg)})" if c["damage"] else "") + f", {yt}"]
+    bits += [f"{name(k)}: {c['seen'][k]}" for k in parts if c["seen"].get(k)]
+    if c["notShown"]:
+        bits.append("not shown: " + ", ".join(name(k) for k in c["notShown"]))
+    return " · ".join(bits)
+
+
+def clean_condition(c, cfg):
+    """(condition, None) as it is stored, or (None, what is wrong with it). notShown is worked out here: every part
+    the check says nothing about, so a part the photos don't show can never go unmentioned."""
+    if not isinstance(c, dict):
+        return None, "condition must be an object {grade, seen, damage}"
+    parts, grades, serious = _keyed(cfg.get("parts")), _keyed(cfg.get("grades")), _keyed(cfg.get("serious"))
+    g = grades.get(str(c.get("grade") or ""))
+    if not g:
+        return None, f"condition.grade must be one of {', '.join(grades)}"
+    seen = c.get("seen") or {}
+    if not isinstance(seen, dict) or [k for k in seen if k not in parts]:
+        return None, f"condition.seen takes one short sentence for each part the photos show, out of {', '.join(parts)}"
+    seen = {k: re.sub(r"\s+", " ", str(v)).strip()[:140] for k, v in seen.items() if v and str(v).strip()}
+    dmg = c.get("damage") or []
+    dmg = [dmg] if isinstance(dmg, str) else dmg
+    if not isinstance(dmg, list) or [k for k in dmg if k not in serious]:
+        return None, f"condition.damage takes only serious damage, out of {', '.join(serious)}; anything lighter goes in seen"
+    if dmg and not g.get("damage"):
+        return None, f"{damage_text(dmg, cfg)} is serious damage: the grade is {next((k for k, x in grades.items() if x.get('damage')), 'damaged')}"
+    if g.get("damage") and not dmg:
+        return None, f"grade {g['key']} needs damage: which of {', '.join(serious)}. Scuffs and wear alone are not {g['key']}"
+    if not seen and not g.get("blocks"):
+        return None, f"condition.seen must say what the photos show for at least one of {', '.join(parts)}"
+    out = {"grade": g["key"], "seen": seen, "notShown": [k for k in parts if k not in seen]}
+    if dmg:
+        out["damage"] = list(dict.fromkeys(dmg))
+    if c.get("at"):
+        out["at"] = str(c["at"])
+    return out, None
+
+
+def needs_condition(l, s):
+    """True when a photo check passed this listing without rating its condition (one from before v2.17, or from a run
+    that didn't). A check Cameron confirmed himself stands as it is."""
+    chk = l.get("check") or {}
+    c = cond_of(l, s)
+    return bool(c and not c["grade"] and chk.get("status") == "passed" and int(num(chk.get("level")) or 0) >= 2
+                and CONFIRMED.lower() not in str(chk.get("summary") or "").lower())
 
 
 def score(l, s, market, nums):
@@ -984,8 +1129,14 @@ def score(l, s, market, nums):
         outside.append("ship")
     fits = not outside
     holds = table_holds(l, s, fm, home, r) if table else []
+    # v2.17: for a kind with a condition scale (skis), a pair a photo check passed without rating its condition is held
+    # until it is rated, and one rated damaged is never a deal, whatever its check says.
+    if needs_condition(l, s):
+        holds.append("condition")
+    cond = cond_of(l, s)
+    cond_blocks = bool(cond and cond["blocks"]) and CONFIRMED.lower() not in str(chk.get("summary") or "").lower()
     is_deal = (live and fits and under_market and under_ceiling and reachable and verified and not brand and passed and fresh
-               and not holds and not stale)
+               and not holds and not stale and not cond_blocks)
     # v2.9, table searches: while the model year is unknown the listing is priced as the cheapest version it could
     # be (refPrice) and refAlt holds the dearest. One that would be a deal against refAlt is a lead, so the photo
     # check can settle the year. Since v2.13 no listing with an unknown year is a deal (holds above).
@@ -1016,7 +1167,7 @@ def score(l, s, market, nums):
             "needLevel": need, "branded": brand, "underMarket": under_market, "underCeiling": under_ceiling,
             "inRadius": in_radius, "homeDist": None if home is None else round(home), "fresh": fresh,
             "checkPassed": passed, "outside": outside, "shipEst": ship_est, "nearFirst": bool(kd.get("nearFirst")),
-            "yearLead": lead and year_lead, "alt": alt, "compGap": comp_gap if comp_flag else None}
+            "damaged": bool(cond and cond["damage"]) and cond_blocks, "yearLead": lead and year_lead, "alt": alt, "compGap": comp_gap if comp_flag else None}
 
 
 # ---------------------------------------------------------------- probably gone (v2.4, mirrors probablyGone() in index.html)
@@ -1462,6 +1613,13 @@ def op_upsert(st, items, at):
     pasted = st.pasted()
     changed = 0
     for inc in items:
+        if inc.get("yearSpan") and not clean_span(inc["yearSpan"]):
+            die(f"upsert {inc.get('id')}: yearSpan must be [first year, last year], e.g. [2024, 2025] or [2023, 2023]")
+    for inc in items:
+        if COLLECTOR == "cloud":  # v2.17: only the PC looks at photos
+            inc = {k: v for k, v in inc.items() if k != "yearSpan"}
+        elif inc.get("yearSpan"):
+            inc = dict(inc, yearSpan=clean_span(inc["yearSpan"]))
         inc = {k: v for k, v in inc.items() if k not in ("status", "specsAuto", "liveSign", "liveAt")}  # status is Cameron's; the rest ds.py's
         live = inc.pop("live", None)  # v2.12.1: the live sign (checked in dispatch before it was recorded)
         # v1.14: the listed date is kept only when readable; a card photo only as an https link.
@@ -1544,6 +1702,8 @@ def op_upsert(st, items, at):
             cur["liveSign"] = re.sub(r"\s+", " ", str(live)).strip()[:80]
             cur["liveAt"] = at
         fill_specs(cur, st.searches().get(cur.get("searchId")))
+        if not cur.get("yearSpan"):  # an empty yearSpan takes a wrong one off again
+            cur.pop("yearSpan", None)
         stamp_fair(cur, st.searches().get(cur.get("searchId")))
         # v2.14: a stored ad re-filed under another search (ds match now puts its model there, as when the Bent 100
         # moved to Tree & Mogul in list r3) moves to that search's file, so the file and searchId never disagree.
@@ -1561,6 +1721,26 @@ def op_upsert(st, items, at):
     return f"{changed} listing(s) stored"
 
 
+def check_problem(st, lid, chk):
+    """v2.17: why `ds check` must refuse a check, or None. In a kind with a condition scale (skis) the PC's photo check
+    (level 2 or more, passed or caution) carries the pair's condition."""
+    rel, m = st.find(lid)
+    if m is None or not isinstance(chk, dict):
+        return None
+    cur = m[lid].get("check") or {}
+    s = st.searches().get(m[lid].get("searchId")) or {}
+    cfg = cond_cfg(s)
+    if not cfg or CONFIRMED.lower() in str(cur.get("summary") or "").lower():
+        return None
+    if chk.get("condition") is not None:
+        return clean_condition(chk["condition"], cfg)[1]
+    if COLLECTOR == "pc" and int(num(chk.get("level")) or 0) >= 2 and chk.get("status") in ("passed", "caution"):
+        return ("a photo check in this search carries the condition the photos show: "
+                '"condition": {"grade": "' + "|".join(_keyed(cfg.get("grades"))) + '", "seen": {"'
+                + '": "...", "'.join(_keyed(cfg.get("parts"))) + '": "..."}, "damage": []} (rules.json LEGITIMACY CHECK, Check 2 f)')
+    return None
+
+
 def op_check(st, lid, chk, at):
     rel, m = st.find(lid)
     if m is None:
@@ -1573,9 +1753,32 @@ def op_check(st, lid, chk, at):
     chk.setdefault("at", at)
     if COLLECTOR:
         chk.setdefault("by", COLLECTOR)
+    # v2.17: the condition the photos show. A check that doesn't rate it (the cloud's, after a price change) keeps the
+    # last rating; a grade that blocks (serious damage, or photos too poor to tell) can't pass.
+    s, extra = st.searches().get(m[lid].get("searchId")) or {}, ""
+    cfg = cond_cfg(s)
+    if cfg:
+        if chk.get("condition") is not None:
+            c, bad = clean_condition(chk["condition"], cfg)
+            if bad:
+                die(f"check {lid}: {bad}")
+            c.setdefault("at", chk["at"])
+            chk["condition"] = c
+        elif cur.get("condition"):
+            chk["condition"] = cur["condition"]
+        c = cond_of({"check": chk}, s)
+        if c["grade"] and c["blocks"]:
+            flag = f"Damaged: {damage_text(c['damage'], cfg)}" if c["damage"] else "Condition not clear from the photos"
+            chk["flags"] = [flag] + [f for f in chk.get("flags") or [] if f != flag]
+            if chk["status"] == "passed":
+                chk["status"], extra = "caution", f"; {flag}, so it can't pass"
+        if c["grade"]:
+            extra = f"; {c['say'].lower()}" + extra
+    else:
+        chk.pop("condition", None)
     m[lid]["check"] = chk
     st.write(rel, m)
-    return f"{lid}: check {chk['status']} (level {chk.get('level')})"
+    return f"{lid}: check {chk['status']} (level {chk.get('level')}){extra}"
 
 
 def op_gone(st, lid, note, at):
@@ -1991,8 +2194,11 @@ def line(l, sc=None):
         bits.append(f"{sc['pct']*100:.0f}% under" if sc["pct"] >= 0 else f"{-sc['pct']*100:.0f}% over")
     if sc and sc.get("shipEst"):
         bits.append(f"+{money(sc['shipEst'])} ship est.")
+    ys = model_years(l)
     if l.get("refAlt"):
-        bits.append(f"YEAR UNKNOWN (priced as the older version; newer version fair {money(l['refAlt'])})")
+        bits.append(f"YEAR {years_text(ys).upper() if ys else 'UNKNOWN'} (priced as the older version; newer version fair {money(l['refAlt'])})")
+    elif ys and ys["photo"]:
+        bits.append("year " + years_text(ys))
     if sc and sc.get("compGap") is not None:
         bits.append(f"COMPS DIFFER (comp {money(l.get('compPrice'))} vs table {money(sc.get('ref'))})")
     sp = l.get("specs") or {}
@@ -2001,6 +2207,8 @@ def line(l, sc=None):
         bits.append("[" + " ".join(str(x) for x in (f"{sp['lengthCm']}cm" if sp.get("lengthCm") else "no length", w,
                                                      sp.get("bindingType") or ("flat" if sp.get("bindings") == "none" else "binding?"))) + "]")
     bits.append(f"check {ck.get('status', 'none')}{('/L' + str(ck.get('level'))) if ck.get('level') else ''}")
+    if isinstance(ck.get("condition"), dict) and ck["condition"].get("grade"):
+        bits.append(f"condition {ck['condition']['grade']}" + (f" ({', '.join(ck['condition']['damage'])})" if ck["condition"].get("damage") else ""))
     if sc and sc.get("stale"):
         bits.append("STAMP STALE (the list changed; run ds prices stamp)")
     if sc and sc.get("isDeal"):
@@ -2181,7 +2389,7 @@ def is_bid(l):
 def rate_of(l, s, sc, nums, rc):
     """The page's price rating (rateOf in index.html): deal, close, fair, high, over or none."""
     p = sc.get("pct")
-    if p is None or is_bid(l):
+    if p is None or is_bid(l) or sc.get("damaged"):  # v2.17: the fair prices are for a sound pair
         return "none"
     thr = (num(s.get("dealPct")) if num(s.get("dealPct")) is not None else nums.get("dealPctDefault", 15)) / 100
     if p >= thr:
@@ -2198,7 +2406,7 @@ def rate_of(l, s, sc, nums, rc):
 def deal_at(l, s, sc, nums):
     """The asking price at or under which the listing crosses the deal line, its shipping counted (dealAt in index.html)."""
     price = num(l.get("price"))
-    if not sc.get("ref") or price is None or is_bid(l):
+    if not sc.get("ref") or price is None or is_bid(l) or sc.get("damaged"):
         return None
     thr = (num(s.get("dealPct")) if num(s.get("dealPct")) is not None else nums.get("dealPctDefault", 15)) / 100
     ship = (sc["cost"] - price) if sc.get("cost") is not None else 0
@@ -2304,6 +2512,8 @@ def cmd_queue(st, argv):
                 why += f"; settle {', '.join(HOLD_TEXT.get(h, h) for h in sc['holds'])} from the ad and photos (no alert until then)"
             if sc["yearLead"]:
                 why += ", settle the model year from the topsheet (a deal only if it is the newer version)"
+            if not sc["reconfirm"] and graphics_for(st, l, s):
+                why += f"; compare the topsheets with `ds graphics {l['id']}`"
             # v2.6: for a kind with nearFirst (skis), listings within radiusMi come before ship-in ones.
             far = 1 if (sc["nearFirst"] and not sc["inRadius"]) else 0
             rows.append((l, sc, (0 if sc["reconfirm"] else 1, far, -(sc["pct"] or 0), sc["homeDist"] if sc["homeDist"] is not None else 1e9), why))
@@ -2376,11 +2586,13 @@ def cmd_queue_mail(st, argv):
             why = watch_reasons(l, marks.get(l["id"]) or {}, sc, pg)
             if not why:
                 continue
+            if sc["damaged"]:
+                why.append("rated DAMAGED (" + damage_text(cond_of(l, s)["damage"], cond_cfg(s)) + "): say so in the email")
             rows.append((l, sc, (0 if any("target" in w for w in why) else 1, -(sc["pct"] or -9)), "; ".join(why)))
         else:
             if l.get("gone") or pg is not None or outside_hidden(l, sc) or not sc["inRadius"]:
                 continue
-            if rate_of(l, s, sc, nums, rc) != "close":
+            if rate_of(l, s, sc, nums, rc) != "close" or sc["damaged"]:  # v2.17: a pair rated damaged isn't worth an offer
                 continue
             at, d = deal_at(l, s, sc, nums), days_listed(l)
             why = (f"close: a deal at {money(at)}" if at else "close") + (f", listed {d} d" if d is not None else "") + \
@@ -2450,11 +2662,11 @@ def row_line(l, s, nums):
         return None
     raw = next((r["raw"] for r in FAIR_ROWS if r["id"] == m["row"]), {})
     thr = (num(s.get("dealPct")) if num(s.get("dealPct")) is not None else nums.get("dealPctDefault", 15)) / 100
-    L, Y = num((l.get("specs") or {}).get("lengthCm")), fair_year(l)
+    L, Y = num((l.get("specs") or {}).get("lengthCm")), model_years(l)
     bits = [f"Matched {raw.get('ski') or raw.get('model')}, {raw.get('version') or 'row'} {raw.get('model_years') or ''}".strip(),
             ("length not known" if L is None else f"{int(L)} cm stated, likely {m['nearLength']} (not confirmed)"
              if m.get("nearLength") is not None else f"{int(L)} cm"),
-            f"model year {Y}" if Y is not None else "model year not known",
+            f"model year {years_text(Y)}",
             f"fair {money(m['price'])}", f"deal at {money(m['price'] * (1 - thr))}",
             f"list {FAIR_VERSION or '(no version)'}"]
     return " · ".join(bits)
@@ -2489,6 +2701,9 @@ def cmd_score(st, sid):
             rl = row_line(l, s, nums) if fair_rows(s) else None
             if rl:
                 print("    ROW: " + rl)
+            pl = condition_line(l, s)  # v2.17: goes into the deal email word for word, like ROW
+            if pl:
+                print("    PHOTOS: " + pl)
     print(f"({n} deal-priced, {ready} ready to email; {outs} outside the search's limits left out, never deals)")
     if waiting:
         print("Email only listings marked READY TO EMAIL. A DEAL that isn't ready needs its ad re-opened and upserted with its live sign; then run ds score again.")
@@ -2515,6 +2730,8 @@ def alert_refusal(st, lid):
         why.append("it is outside the search (" + ", ".join(sc["outside"]) + ")")
     if sc["holds"]:
         why.append("it still needs " + ", ".join(HOLD_TEXT.get(h, h) for h in sc["holds"]))
+    if sc["damaged"]:
+        why.append("its photos show serious damage (" + damage_text(cond_of(l, s)["damage"], cond_cfg(s)) + ")")
     if not sc["isDeal"] and not why:
         why.append("ds score doesn't call it a DEAL" + ("" if sc["checkPassed"] else " (check not passed at the level its price needs)")
                    + ("" if sc["fresh"] else " (price not confirmed recently)"))
@@ -2796,6 +3013,9 @@ def cmd_prices(st, argv):
             warns.append(f"list {x!r} has rows but no search points at it (a search's priceList)")
         for x in sorted(used - lists):
             warns.append(f"a search's priceList is {x!r} but the CSV has no rows for it")
+        for x in sorted({str(r.get("ski") or "") for r in table["rows"]}):  # v2.17
+            if not guide_for(st, x):
+                warns.append(f"{x} is not in the year guide ({GRAPHICS}): a build chat adds which graphic goes with which year")
         for w in warns:
             print("  note: " + w)
         if "--dry" in argv:
@@ -2926,6 +3146,65 @@ def match_title(st, title, year=None, length=None):
                 res.update(alt=m["alt"], leadAt=round(m["alt"] * (1 - thr), 2))
         out.append(res)
     return out
+
+
+def guide_for(st, ski):
+    return next((g for g in st.graphics() if fold(g["ski"]).strip() == fold(ski).strip()), None)
+
+
+def graphics_for(st, l, s):
+    """The year guide's entry for a listing of a table search: its model on the list, by the row it matches or, when it
+    fits none, by the model its title names."""
+    rows = fair_rows(s)
+    if not rows:
+        return None
+    rid = (fair_match(l, s, rows) or {}).get("row")
+    raw = next((r["raw"] for r in rows if r["id"] == rid), None)
+    if raw is None:
+        hits = _kw_hits(rows, _flat(_toks(ski_part(l.get("title")))))
+        raw = hits[0][0]["raw"] if hits else None
+    return guide_for(st, raw.get("ski")) if raw else None
+
+
+def cmd_graphics(st, argv):
+    """graphics: the models in the year guide. graphics <listing id | model>: that model's looks, year by year."""
+    models = st.graphics()
+    if not models:
+        die(f"graphics: {GRAPHICS} is missing or empty; settle the year from the ad or two web look-ups instead")
+    if not argv:
+        print(f"{GRAPHICS}: {len(models)} models. `ds graphics <listing id>` or `ds graphics \"<model>\"` shows one model's looks.")
+        for g in models:
+            print(f"  {g['ski']}: " + ", ".join(span_text(*k["years"]) for k in g.get("looks") or []))
+        return
+    q = " ".join(argv)
+    l = st.all_listings().get(q)
+    if l:
+        g = graphics_for(st, l, st.searches().get(l.get("searchId")))
+        if not g:
+            die(f"graphics: the year guide has no entry for {l.get('title')!r}; settle the year from the ad or two web look-ups instead")
+        print(f"{l['id']}: {l.get('title')} · year now: {years_text(model_years(l))}")
+        for i, u in enumerate((l.get("photoUrls") or [])[:12], start=1):
+            print(f"  ad photo {i}: {u}")
+    else:
+        want = set(fold(q).split())
+        found = [g for g in models if want <= set(fold(g["ski"]).split())]
+        if len(found) != 1:
+            die(f"graphics: {q!r} is not a listing id and " + (f"fits {', '.join(g['ski'] for g in found)}" if found else "names no model in the year guide")
+                + ". Models: " + ", ".join(g["ski"] for g in models))
+        g = found[0]
+    rows = [r for r in FAIR_ROWS if fold(r["raw"].get("ski")).strip() == fold(g["ski"]).strip()]
+    print(f"YEAR GUIDE, {g['ski']}." + (f" {g['note']}" if g.get("note") else ""))
+    for k in g.get("looks") or []:
+        lo, hi = k["years"]
+        on = sorted({money(r["fair"]) for r in rows if r["years"] and r["years"][0] <= hi and r["years"][1] >= lo})
+        print(f"  {span_text(lo, hi)}: {k.get('topsheet')}" + (f"; base {k['base']}" if k.get("base") else "")
+              + (f" [{k['build']}]" if k.get("build") else f" [fair {' or '.join(on)}]" if on else " [not on the list]"))
+        if k.get("tell"):
+            print("      tell: " + k["tell"])
+        for u in k.get("images") or []:
+            print("      " + u)
+    print('Send what the photos show as "yearSpan": [first, last] with ds upsert, one year as [2023, 2023]. A look that fits none of '
+          "these: send no yearSpan and name it in the run note.")
 
 
 def cmd_match(st, argv):
@@ -3065,8 +3344,14 @@ def dispatch(st, c, a):
         record(st, "upsert", {"items": items})
     elif c == "signs":
         cmd_signs(st, a)
+    elif c == "graphics":
+        cmd_graphics(st, a)
     elif c == "check":
-        record(st, "check", {"id": a[0], "check": parse_json_arg(a[1])})
+        chk = parse_json_arg(a[1])
+        bad = check_problem(st, a[0], chk)  # v2.17: a ski photo check without the pair's condition is not saved
+        if bad:
+            die(f"check refused for {a[0]}, nothing saved: {bad}")
+        record(st, "check", {"id": a[0], "check": chk})
     elif c == "gone":
         record(st, "gone", {"id": a[0], "note": a[1] if len(a) > 1 else None})
     elif c == "alerted":
