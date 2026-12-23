@@ -37,6 +37,8 @@ Commands (run `ds.py help` for the list):
   run '<json>'                     add a run record (only for a search that is due this run)
   beat [worked|nothing-due|skipped] ["note"]  this collector's check-in for the page, at the end of EVERY run
                                    (v2.8), even one with nothing due; commit after it
+  starts [--json]                  (v2.16) which collectors an open Run now request should start right now, and why not
+  started pc <ok|failed> ["reason"]  (v2.16, cloud collector) what came of starting the PC run ds starts asked for
   unpaste <id>                     drop a pasted link once its listing is stored
   specs [<searchId>]               fill listing specs from titles (kinds with a title parser, e.g. skis)
   prices                           the fair-price table (v2.9): its list version and table check (v2.13), each table
@@ -1201,6 +1203,106 @@ def run_request(s, last, cfg, now=None):
     return out
 
 
+# Starting a collector for a Run now request (v2.16). The page can only save a request, so the data repo's "Run now"
+# GitHub workflow runs tools/run_now.py on every change to searches.json or heartbeat.json, and that starts the cloud
+# collector. The PC collector's scheduled task has no start key, so a cloud run starts it: `ds starts` at the top of
+# every cloud run says when to. heartbeat.json keeps both starts (op_started). A request starts each collector at most
+# once: a start newer than the request, even a failed one, covers it. The one second try is a later cloud run's, for a
+# PC start that failed or was never made. Nothing starts while that collector looks busy (started, or due by its
+# schedule, under START_BUSY minutes ago with no check-in since) or within START_SOON minutes of its next scheduled
+# run, which will take the request itself. A request made while a run is going is looked at again when it checks in.
+START_BUSY = 45
+START_SOON = 8
+
+
+def slot_gaps(collector, cfg, now=None):
+    """Minutes since the collector's last scheduled run time and until its next one, or (None, None)."""
+    loc = to_local(now or datetime.now(timezone.utc), cfg["tz"])
+    cur, mins = loc.hour * 60 + loc.minute + loc.second / 60, []
+    for t in cfg["runs"].get(collector) or []:
+        m = re.match(r"(\d{1,2}):(\d{2})$", str(t).strip())
+        if m:
+            mins.append(int(m.group(1)) * 60 + int(m.group(2)))
+    if not mins:
+        return None, None
+    return min((cur - m) % 1440 for m in mins), min((m - cur) % 1440 for m in mins)
+
+
+def busy_why(c, cfg, hb, now):
+    """Why collector c shouldn't be started this minute (a run is going, or its scheduled one is about to), or ""."""
+    st0, b = hb.get(c + "Start") or {}, hb.get(c) or {}
+    beat = parse_iso(b.get("at"))
+    since, until = slot_gaps(c, cfg, now)
+    begun = [t for t in (parse_iso(st0.get("at")) if st0.get("ok") else None,
+                         now - timedelta(minutes=since) if since is not None else None,
+                         parse_iso(b.get("startedAt")) if b.get("result") == "running" else None) if t]
+    last = max(begun) if begun else None
+    if last and (now - last).total_seconds() < START_BUSY * 60 and not (beat and beat >= last and b.get("result") != "running"):
+        return "a run looks to be going already; this is looked at again when it checks in"
+    if until is not None and until <= START_SOON:
+        return f"its scheduled run starts in {until:.0f} min and takes the request"
+    return ""
+
+
+def start_plan(st, now=None, who=None):
+    """{collector: {"start": bool, "searches": [...], "why": str, "busy": str}} for the open Run now requests. `who` is
+    "cloud" when a cloud run asks: it is the one that starts the PC, so a PC start that was only asked for (ok null) or
+    that failed is still to do."""
+    now = now or datetime.now(timezone.utc)
+    cfg, runs, hb, sites, out = schedule_cfg(st.rules()), st.runs(), st.heartbeat(), st.sites(), {}
+    for c in ("cloud", "pc"):
+        ask, waits = {}, []
+        for sid, s in st.searches().items():
+            if c == "pc" and not any((sites.get(x) or {}).get("how") == "pc" for x in s.get("sources") or []):
+                continue  # the PC has no site to read for it
+            i = due_info(sid, s, runs, c, cfg, now)
+            if i.get("asked"):
+                if i["due"]:
+                    ask[sid] = parse_iso(i["asked"])
+                else:
+                    waits.append(sid)
+        x = out[c] = {"start": False, "searches": sorted(ask), "why": "", "busy": busy_why(c, cfg, hb, now)}
+        if not ask:
+            x["why"] = (f"ran {', '.join(waits)} under {cfg['reqGapH']:g} hours ago" if waits else "no Run now request is waiting")
+            continue
+        st0 = hb.get(c + "Start") or {}
+        started = parse_iso(st0.get("at"))
+        if who == "cloud" and c == "pc" and st0.get("ok") is not True:
+            started = None
+        ask = {sid: t for sid, t in ask.items() if not started or t > started}
+        if not ask:
+            x["why"] = "already started for this request"
+            continue
+        x["searches"] = sorted(ask)
+        x.update(start=not x["busy"], why=x["busy"] or "Run now asked")
+    return out
+
+
+def cmd_starts(st, argv):
+    plan = start_plan(st, who=COLLECTOR)
+    if COLLECTOR == "cloud":
+        plan.pop("cloud")  # this run is the cloud one
+    if "--json" in argv:
+        print(json.dumps(plan, indent=1))
+        return
+    for c, x in plan.items():
+        print(f"{c:5} " + ("START" if x["start"] else "no") + f": {x['why']}" + (f" ({', '.join(x['searches'])})" if x["searches"] else ""))
+
+
+def cmd_started(st, argv):
+    if COLLECTOR != "cloud":
+        die("started: only a cloud run starts the PC run (dealscout-data/.ds-collector says cloud)")
+    if argv[:1] != ["pc"] or argv[1:2] not in (["ok"], ["failed"]):
+        die('usage: ds started pc <ok|failed> ["reason"]')
+    note = " ".join(argv[2:]).strip()
+    if argv[1] == "failed" and not note:
+        die('started: say why it failed: ds started pc failed "<reason>"')
+    x = start_plan(st, who="cloud")["pc"]
+    if not x["searches"] or x["why"] == "already started for this request":
+        die("started: no Run now request is waiting for a PC start")
+    record(st, "started", {"collector": "pc", "start": {"ok": argv[1] == "ok", "note": note, "searches": x["searches"]}})
+
+
 def run_plan(st, who=None, fresh=False):
     """This run's due searches for collector `who` (default: this collector). Worked out on the run's first
     `ds summary` or `ds due` and kept in .ds-due for PLAN_HOURS; a build chat (no collector) gets it unsaved."""
@@ -1665,6 +1767,19 @@ def op_beat(st, collector, beat, at):
     return f"{collector} check-in recorded: {b['result']}" + (f" ({b.get('note')})" if b.get("note") else "")
 
 
+def op_started(st, collector, start, at):
+    """v2.16: what came of starting a collector for a Run now request: heartbeat.json cloudStart or pcStart {at, ok,
+    note, searches}. ok null on pcStart means a cloud run was started to start the PC and hasn't said how it went. Kept
+    apart from the check-ins, which each run replaces."""
+    if collector not in ("cloud", "pc"):
+        die("started: collector must be cloud or pc")
+    hb, ok = dict(st.heartbeat()), start.get("ok")
+    hb[collector + "Start"] = {"at": at, "ok": None if ok is None else bool(ok), "note": str(start.get("note") or "")[:300],
+                               "searches": list(start.get("searches") or [])}
+    st.write(HEART, hb)
+    return f"{collector} start recorded: " + ("ok" if ok else "asked for" if ok is None else f"failed ({start.get('note')})")
+
+
 OPS_FN = {
     "upsert": lambda st, a, at: op_upsert(st, a["items"], at),
     "check": lambda st, a, at: op_check(st, a["id"], a["check"], at),
@@ -1679,6 +1794,7 @@ OPS_FN = {
     "specs": lambda st, a, at: op_specs(st, a.get("id"), at),
     "prices": lambda st, a, at: op_prices(st, a.get("table"), at),
     "beat": lambda st, a, at: op_beat(st, a["collector"], a["beat"], at),
+    "started": lambda st, a, at: op_started(st, a["collector"], a["start"], at),
 }
 
 
@@ -2973,6 +3089,10 @@ def dispatch(st, c, a):
         record(st, "run", {"run": run})
     elif c == "due":
         cmd_due(st, a)
+    elif c == "starts":
+        cmd_starts(st, a)
+    elif c == "started":
+        cmd_started(st, a)
     elif c == "beat":
         cmd_beat(st, a)
     elif c == "unpaste":

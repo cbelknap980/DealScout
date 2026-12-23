@@ -876,8 +876,10 @@ function current(){ return searches.find(x=>x.id===selected) || searches.find(s=
    search. While that request is open for a collector the search is also due at that collector's next run: open
    means the collector has no counted run of the search since the request and the request is under
    schedule.runNow.openHours (24) old. A collector that ran the search under schedule.runNow.gapHours (3) ago waits
-   until that run is 3 hours old. Nothing clears the request; the run that answers it is newer than it. The page
-   can't start a collector, so a run sooner than the next scheduled one is started from the Deal Scout chat. */
+   until that run is 3 hours old. Nothing clears the request; the run that answers it is newer than it. Since v2.16
+   a GitHub workflow in the data repo sees the saved request and starts the cloud collector (tools/run_now.py), and the
+   cloud run starts the PC one. What came of each start is in heartbeat.json as cloudStart and pcStart {at, ok, note,
+   searches}; ok null on pcStart means the cloud run was asked to start the PC and hasn't said how it went. */
 const SCHED_FALLBACK = {timezone:"America/Denver", dayStartHour:17, choices:[1,2,3,7], runs:{cloud:["00:06","06:06","12:06","18:06"], pc:["20:36"]}, runNow:{gapHours:3, openHours:24}};
 let SCHED = SCHED_FALLBACK;
 const DAY = 864e5;
@@ -916,11 +918,23 @@ function runRequest(s, c, now){
   if(!isNaN(lt) && lt>=Math.floor(at/1000)*1000) return null;
   return {at, until:at+openH*36e5, from:isNaN(lt)?0:lt+gapH*36e5};
 }
+// v2.16: how collector c's start for the Run now request on s went, or null when no start covers it yet: {at, ok, note,
+// going (started under START_GOING minutes ago and not checked in since), asked (the PC's: the cloud run that starts it
+// is still at it)}. startsOn: the start workflow is set up (only it writes cloudStart).
+const START_GOING = 45;
+function startsOn(){ return !!beats.cloudStart; }
+function startOf(s, c, now){
+  now=now||Date.now(); const x=beats[c+"Start"], rq=runRequest(s, c, now), at=new Date(x?.at||"").getTime();
+  if(!x || !rq || isNaN(at) || at<Math.floor(rq.at/1000)*1000 || (Array.isArray(x.searches) && !x.searches.includes(s.id))) return null;
+  const open=k=>{ const b=beats[k], bt=new Date(b?.at||"").getTime(); return now-at<START_GOING*6e4 && !(!isNaN(bt) && bt>=at && b.result!=="running"); };
+  return {at, ok:x.ok===true, note:String(x.note||""), going:x.ok===true && open(c), asked:x.ok===null && open("cloud")};
+}
 // Collector c's next run that will search s: {at (ms), c, now (true when that run started within the last 90 min),
 // asked (true when it is only due because of Run now)}.
 function nextRunOf(s, c, now){
   if(!isOn(s)) return null;
   now=now||Date.now(); let best=null;
+  const st0=startOf(s, c, now); if(st0 && st0.going) return {at:st0.at, c, now:true, asked:true};
   const times=(SCHED.runs||{})[c]||[]; if(!times.length) return null;
   for(let d=dueDay(s, c, now), k=0; k<3; d++, k++){
     const start=d*DAY+(SCHED.dayStartHour??17)*36e5;
@@ -1572,6 +1586,27 @@ function marketCheck(s){
   out.forEach(x=>{ x.goneN=x.gone.length; });
   return out;
 }
+// v2.16: Run now with the start workflow on (startsOn). One sentence for each collector that hasn't answered the request yet;
+// again is true when none of them is starting or going, so the button comes back;
+// cancel is false once every run left has started.
+function runNowStarts(s, now){
+  const cs=collectorsOf(s), out=[]; let live=false, first=null, cancel=false;
+  cs.forEach(c=>{
+    const rq=runRequest(s, c, now), n=c==="pc"?"PC":"cloud"; if(!rq) return;
+    first=first||rq;
+    const st=startOf(s, c, now), nx=nextRunOf(s, c, now), at=nx && !nx.now ? whenText(nx.at) : "", soon=now-rq.at<4*6e4;
+    if(!(st && st.going)) cancel=true;  // a run that already started can't be called back
+    if(st && st.going){ live=true; out.push(`The ${n} run started ${pastText(st.at)}.`); }
+    else if(st && st.asked){ live=true; out.push("The PC run starts in a couple of minutes."); }
+    else if(st && st.ok) out.push(`The ${n} run started ${pastText(st.at)} but hasn't finished this search.${c==="pc"?" Check that the computer is on with the Claude app open.":""}${at?` Its next try is ${at}.`:""}`);
+    else if(st) out.push(`The ${n} run didn't start: ${st.note||"the cloud run didn't get to it"}.${at?` It picks this up ${at}.`:""}`);
+    else if(rq.from>now) out.push(`The ${n} searched this ${ago(new Date(rq.from-((SCHED.runNow||{}).gapHours??3)*36e5).toISOString())} and does it again ${at||"at its next run"}.`);
+    else if(nx && nx.now){ live=true; out.push(`The ${n} run going now picks it up.`); }
+    else if(soon){ live=true; out.push(c==="pc" ? "The PC run follows a minute or two later." : "Starting the cloud run, about a minute."); }
+    else out.push(`The ${n} run picks it up ${at||"at its next run"}.`);
+  });
+  return out.length ? {text:`Run now asked ${pastText(first.at)}. ${out.join(" ")}`, again:!live, cancel} : null;
+}
 // The line under a search while its Run now request is waiting on the cloud collector, or "".
 function runNowText(s, now){
   now=now||Date.now(); const rq=runRequest(s, "cloud", now); if(!rq) return "";
@@ -1589,18 +1624,18 @@ function renderSearches(){
   $("srList").innerHTML = searches.map(s=>{
     const o=isOn(s), kd=kindOf(s), open=openOf(s), deals=open.filter(l=>score(l,s).isDeal).length, busy=srBusy.has(s.id), dis=!canWrite||busy;
     const counts=`${open.length.toLocaleString("en-US")} open listing${open.length===1?"":"s"}${deals?` · ${deals} checked deal${deals===1?"":"s"}`:""}`;
-    const ask=o ? runNowText(s) : "";
+    const rs=o && startsOn() ? runNowStarts(s, Date.now()) : null, ask=o ? (startsOn() ? (rs?.text||"") : runNowText(s)) : "";
     return `<div class="sr${o?"":" off"}" data-id="${esc(s.id)}">
       <button type="button" class="sw" role="switch" aria-checked="${o}" data-sw="${esc(s.id)}" aria-label="${esc(s.name)} search"${dis?" disabled":""}><span class="track"></span><span>${o?"On":"Off"}</span></button>
       <div class="srmain">
         <h3>${esc(s.name||"Untitled")}<span class="kindtag">${esc(kd.label||"")}</span></h3>
         <div class="srwhen">${esc(schedText(s))}</div>
-        ${ask?`<div class="srask">${esc(ask)}${canWrite?` <button type="button" class="linkbtn" data-unrun="${esc(s.id)}"${dis?" disabled":""}>Cancel</button>`:""}</div>`:""}
+        ${ask?`<div class="srask">${esc(ask)}${canWrite && (!rs || rs.cancel)?` <button type="button" class="linkbtn" data-unrun="${esc(s.id)}"${dis?" disabled":""}>Cancel</button>`:""}</div>`:""}
         <div class="note">${o?counts:`${counts}. Listings stay; prices aren't refreshed while it's off.`}</div>
       </div>
       <div class="srside">
         <label class="srfreq">How often <select data-freq="${esc(s.id)}"${dis?" disabled":""} aria-label="How often ${esc(s.name)} runs">${choices.map(c=>`<option value="${c}"${c===everyDays(s)?" selected":""}>${esc(everyText(c))}</option>`).join("")}</select></label>
-        ${canWrite && o && !ask?`<button type="button" class="btn" data-run="${esc(s.id)}"${dis?" disabled":""} aria-label="Run ${esc(s.name)} now">Run now</button>`:""}
+        ${canWrite && o && (!ask || rs?.again)?`<button type="button" class="btn" data-run="${esc(s.id)}"${dis?" disabled":""} aria-label="Run ${esc(s.name)} now">Run now</button>`:""}
         <button type="button" class="linkbtn" data-goto="${esc(s.id)}">Listings</button>${canWrite?`<button type="button" class="linkbtn" data-edit="${esc(s.id)}">Edit</button>`:""}
       </div>
       ${fairHtml(s)}
@@ -1610,7 +1645,7 @@ function renderSearches(){
   const tw=searchesLoaded ? tableCheck() : [], tc=$("srCheck");
   tc.hidden=!tw.length;
   tc.innerHTML=tw.length ? `<strong>Your fair-price list and your searches disagree.</strong> A build chat fixes this; runs copy the same warning into their notes.<ul>${tw.map(w=>`<li>${esc(w)}</li>`).join("")}</ul>` : "";
-  $("srNote").textContent = `A day here runs from ${((SCHED.dayStartHour??17)%12)||12} ${(SCHED.dayStartHour??17)<12?"am":"pm"} to ${((SCHED.dayStartHour??17)%12)||12} ${(SCHED.dayStartHour??17)<12?"am":"pm"}, Denver time, so "every day" means one cloud pass and one PC pass each evening. Every run checks in here when it ends, even one that finds nothing due; a run more than ${BEAT_GRACE_H} hours old with no check-in counts as missed. Run now adds a search to the next cloud run even when it isn't due, at most once every ${(SCHED.runNow||{}).gapHours??3} hours per search.`;
+  $("srNote").textContent = `A day here runs from ${((SCHED.dayStartHour??17)%12)||12} ${(SCHED.dayStartHour??17)<12?"am":"pm"} to ${((SCHED.dayStartHour??17)%12)||12} ${(SCHED.dayStartHour??17)<12?"am":"pm"}, Denver time, so "every day" means one cloud pass and one PC pass each evening. Every run checks in here when it ends, even one that finds nothing due; a run more than ${BEAT_GRACE_H} hours old with no check-in counts as missed. ${startsOn() ? `Run now starts the cloud run and then the PC run within a few minutes, at most once every ${(SCHED.runNow||{}).gapHours??3} hours per search. The PC run needs your computer on with the Claude app open.` : `Run now adds a search to the next cloud run even when it isn't due, at most once every ${(SCHED.runNow||{}).gapHours??3} hours per search. That cloud run also starts the PC run.`}`;
   renderCollectors();
 }
 async function patchSearch(id, patch, okMsg, el, focusKey){
@@ -1632,11 +1667,12 @@ function setSearchEvery(id, n, el){
   return patchSearch(id, {everyDays:n}, ()=>{ const x=searches.find(y=>y.id===id)||s, nx=isOn(x)?nextRun({...x, everyDays:n}):null;
     return `${s.name} now runs ${everyText(n).toLowerCase()}.${nx?` Next: ${nx.now?"the run going now":whenText(nx.at)}.`:isOn(x)?"":" It's off, so nothing runs until you turn it on."}`; }, el);
 }
-// Run now (v2.10): stamp the request; the collectors' next run (or one started from the chat) answers it.
+// Run now (v2.10): stamp the request; since v2.16 the data repo's workflow starts the cloud run for it, and that starts the PC run.
 function askRunNow(id, el){
   const s=searches.find(x=>x.id===id); if(!s || !isOn(s)) return;
   const at=new Date().toISOString();
   return patchSearch(id, {runRequest:at}, ()=>{ const x={...(searches.find(y=>y.id===id)||s), runRequest:at}, cl=nextRunOf(x, "cloud");
+    if(startsOn()) return `Run now saved for ${s.name}. The cloud run starts in about a minute${collectorsOf(s).includes("pc")?" and then starts the PC run":""}.`;
     return `Run now saved for ${s.name}. ${!cl?"It runs at the next cloud run.":cl.now?"The cloud run going now picks it up.":`The cloud picks it up ${whenText(cl.at)}.`}`; }, el, "data-unrun");
 }
 function cancelRunNow(id, el){
