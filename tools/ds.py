@@ -38,7 +38,9 @@ Commands (run `ds.py help` for the list):
   beat [worked|nothing-due|skipped] ["note"]  this collector's check-in for the page, at the end of EVERY run
                                    (v2.8), even one with nothing due; commit after it
   starts [--json]                  (v2.16) which collectors an open Run now request should start right now, and why not
-  started pc <ok|failed> ["reason"]  (v2.16, cloud collector) what came of starting the PC run ds starts asked for
+  started pc <ok|failed> ["reason"]  (v2.16, cloud collector or chat) what came of starting the PC run ds starts asked for
+  runnow [<searchId> ...]          (v2.16.1, chat only) Cameron wrote "run now": same as tapping Run now on each search
+                                   that is on (or the ones named); then prints which collectors to start
   unpaste <id>                     drop a pasted link once its listing is stored
   specs [<searchId>]               fill listing specs from titles (kinds with a title parser, e.g. skis)
   prices                           the fair-price table (v2.9): its list version and table check (v2.13), each table
@@ -1290,8 +1292,8 @@ def cmd_starts(st, argv):
 
 
 def cmd_started(st, argv):
-    if COLLECTOR != "cloud":
-        die("started: only a cloud run starts the PC run (dealscout-data/.ds-collector says cloud)")
+    if COLLECTOR == "pc":
+        die("started: a cloud run or the chat starts the PC run, never the PC collector")
     if argv[:1] != ["pc"] or argv[1:2] not in (["ok"], ["failed"]):
         die('usage: ds started pc <ok|failed> ["reason"]')
     note = " ".join(argv[2:]).strip()
@@ -1301,6 +1303,25 @@ def cmd_started(st, argv):
     if not x["searches"] or x["why"] == "already started for this request":
         die("started: no Run now request is waiting for a PC start")
     record(st, "started", {"collector": "pc", "start": {"ok": argv[1] == "ok", "note": note, "searches": x["searches"]}})
+
+
+def cmd_runnow(st, argv):
+    """v2.16.1: Cameron wrote "run now" in the chat. Stamps the same request the page's button does."""
+    if COLLECTOR:
+        die("runnow: Run now is Cameron's; collectors never ask for a run")
+    ss = st.searches()
+    for sid in argv:
+        if sid not in ss:
+            die(f"runnow: no search {sid}")
+        if not search_on(ss[sid]):
+            die(f"runnow: {sid} is off; an off search never runs")
+    ids = argv or [sid for sid, s in ss.items() if search_on(s)]
+    if not ids:
+        die("runnow: every search is off")
+    at = now_iso()
+    for sid in ids:
+        record(st, "search", {"id": sid, "patch": {"runRequest": at}})
+    cmd_starts(st, [])
 
 
 def run_plan(st, who=None, fresh=False):
@@ -3093,6 +3114,8 @@ def dispatch(st, c, a):
         cmd_starts(st, a)
     elif c == "started":
         cmd_started(st, a)
+    elif c == "runnow":
+        cmd_runnow(st, a)
     elif c == "beat":
         cmd_beat(st, a)
     elif c == "unpaste":
