@@ -16,7 +16,8 @@ Commands (run `ds.py help` for the list):
   listings <searchId> [filters]    one line per listing
   get <id>                         one listing as JSON (status included)
   score <searchId>                 market price and every deal-priced listing; READY TO EMAIL marks the ones an
-                                   email may include, ROW names the list row they matched (v2.13)
+                                   email may include, ROW names the list row they matched (v2.13), BOOT is the
+                                   boot & binding check line for the email (v2.18)
   queue <searchId> refresh [--for cloud|pc]   what to re-open this run, in order, capped
   queue <searchId> photos          what needs a photo check or price re-confirm, best deal first
   queue <searchId> watched         (v2.12) Cameron's watched listings whose price dropped, hit his target or went away
@@ -51,6 +52,8 @@ Commands (run `ds.py help` for the list):
                                    listings), then replace the table from Cameron's CSV, re-price every listing and
                                    rewrite the table searches' keyword labels
   prices stamp                     re-price every listing of a table search from the table as it stands
+  boot                             (v2.18) Cameron's boot and the binding table (rules.json bootCheck), then check every
+                                   ski listing against them again (bootFit) and count the results
   match "<title>" [--year Y] [--length L] [--json] | match -   dry run: which table search and row a title lands in
                                    (- reads one title per line); changes nothing
   commit "<message>"               push everything recorded since the last commit
@@ -474,9 +477,61 @@ def derive_ski_specs(title, note, cfg):
             typ = "alpine"
         if typ:
             out["bindingType"] = typ
+    # v2.18: the boot the bindings are set for (the boot & binding check reads these)
+    if out.get("bindings") != "none":
+        if out.get("bindingModel"):
+            out["bindingModel"] = pivot_name(out["bindingModel"], f"{t} ; {note or ''}")
+        out.update(read_boot_facts(t, note, seg))
     if re.search(r"\b(?:women'?s|womens|ladies|lady|wmns?)\b", tl) or (out.get("model") and re.search(r"(?<![A-Za-z])W(?![A-Za-z'])", out["model"])):
         out["women"] = True
     return out
+
+
+# v2.18: what an ad says about the boot its bindings are set for. A number counts only next to words like "BSL",
+# "sole", "boot" or "brake", or right after "mounted for"; a range ("28.5-30.5 boot") says nothing about one boot.
+NUM_BEFORE = (r"(?<![\d.])(?<!\d[-–])(?<!\d [-–] )(?<!\d to )(?<!\d and )(?<!mm[-–])(?<!mm [-–] )(?<!mm to )(?<!mm and )")
+NO_RANGE = r"(?![\d.])(?!\s*(?:mm)?\s*(?:[-–]|to|and)\s*\d)"
+BSL_RES = (re.compile(NUM_BEFORE + r"(2[4-9]\d|3[0-9]\d)\s*(?:mm)?\s*(?:bsl|(?:boot\s+)?soles?)\b", re.I),
+           re.compile(r"\b(?:bsl|sole(?:\s+length)?)[^\d.;,]{0,15}(2[4-9]\d|3[0-9]\d)" + NO_RANGE, re.I),
+           re.compile(r"\b(?:(?:mounted|drilled)\s+(?:for|at)|set\s+(?:up\s+)?for)\s+(?:(?:an?|about|around)\s+|~\s*)*(2[4-9]\d|3[0-9]\d)" + NO_RANGE + r"(?!\s*cm)", re.I))
+SIZE_RES = (re.compile(NUM_BEFORE + r"(2[2-9]|3[0-2])(\.5|\.0)?\s*(?:mondo\s*)?(?:ski\s+)?boots?\b", re.I),
+            re.compile(r"\b(?:boot\s+size|mondo(?:\s+size)?|(?:mounted|set)\s+for(?:\s+an?)?(?:\s+size)?)\s*:?\s*(2[2-9]|3[0-2])(\.5|\.0)?"
+                       + NO_RANGE + r"(?!\s*(?:days?|runs?|uses?|weeks?|months?|hours?|cm|mm)\b)", re.I))
+BRAKE_RES = (re.compile(r"(?<![\d.])(\d{2,3})\s*mm\s+(?:wide\s+)?brakes?\b|\bwith\s+(\d{2,3})\s+brakes?\b", re.I),
+             re.compile(r"\bbrakes?(?:\s+width)?(?:\s+(?:is|are|of))?\s*:?\s*(\d{2,3})\s*mm\b", re.I))
+HOLES_RE = re.compile(r"\bdrilled\s+(?:once\s+|twice\s+)?(?:before|previously)\b|\bpreviously\s+(?:drilled|mounted)\b|"
+                      r"\b(?:drilled|mounted)\s+(?:twice|two\s+times|2\s*x|three\s+times|3\s*x)\b|\bre-?(?:drilled|mounted)\b|\bplugged\b|"
+                      r"\b(?:old|extra|earlier|previous|prior)\s+(?:binding\s+)?(?:holes?|mounts?|mounting)\b|\b(?:two|2|three|3|multiple)\s+(?:sets?\s+of\s+holes|mounts)\b", re.I)
+HOLES_NOT = re.compile(r"\b(?:no|not|never|without|zero|need(?:s|ed)?|be)\s+(?:\w+\s+){0,2}$", re.I)
+PIVOT2_RE = re.compile(r"\bpivot\s*2(?:\.0)?(?![\d.])|\b2\.0\s+pivot\b", re.I)
+
+
+def read_boot_facts(title, note, binding=None):
+    """mountedBslMm, mountedBootSize, brakeMm and extraHoles from an ad's title and note. "Drilled once" alone is the
+    mount the pair has now, so it isn't extra holes; "drilled once before", "plugged" and "remounted" are."""
+    out = {}
+    text = f"{title or ''} ; {note or ''}"
+    m = next((m for m in (rx.search(text) for rx in BSL_RES) if m), None)
+    if m:
+        out["mountedBslMm"] = int(m.group(1))
+    m = next((m for m in (rx.search(text) for rx in SIZE_RES) if m), None)
+    if m:
+        out["mountedBootSize"] = float(m.group(1) + (m.group(2) or "")) if m.group(2) == ".5" else int(m.group(1))
+    found = [g for rx in BRAKE_RES for m in rx.finditer(text) for g in m.groups() if g]
+    found += re.findall(r"\bB(\d{2,3})\b", str(binding or ""))  # Look and Rossignol write the brake as "B115"
+    brake = next((int(x) for x in found if 70 <= int(x) <= 160), None)
+    if brake is not None:
+        out["brakeMm"] = brake
+    if any(not HOLES_NOT.search(text[max(0, m.start() - 30):m.start()]) for m in HOLES_RE.finditer(text)):
+        out["extraHoles"] = True
+    return out
+
+
+def pivot_name(name, text):
+    """A Look Pivot's name with its generation: "Look Pivot 15" is "Look Pivot 2.0 15" when the ad says 2.0 elsewhere."""
+    if name and re.search(r"\bpivot\b", name, re.I) and not PIVOT2_RE.search(name) and PIVOT2_RE.search(text or ""):
+        return re.sub(r"\b(pivot)\b", r"\1 2.0", name, count=1, flags=re.I)
+    return name
 
 
 def _drop_folded(text, name):
@@ -913,6 +968,192 @@ def fair_queries(rows):
     return [k for k, key in kws if not any(inside(o, key) for _, o in kws)]
 
 
+# ---------------------------------------------------------------- boot & binding check (v2.18, rules v1.21)
+# rules.json "bootCheck" holds Cameron's boot (sole length and sole type), a table of how far each binding's heel
+# moves and whether its toe takes GripWalk, what a remount costs, and the limits below. For every ski listing with
+# bindings, boot_fit() compares the ad's facts (specs mountedBslMm or mountedBootSize, bindingModel, brakeMm,
+# extraHoles) with that boot and gives one of four results, saved on the listing as bootFit:
+#   fits     the sole is within half the heel's total adjustment (or inside a demo binding's range), the toe takes
+#            GripWalk, and the brake, when stated, is at least as wide as the ski
+#   heel     the gap is more than that but at most maxGapMm: the heel piece likely has to be moved (remountCost added)
+#   remount  the gap is over maxGapMm, the toe doesn't take GripWalk, or the brake is narrower than the ski
+#   unknown  the ad doesn't say enough, or the binding isn't in the table: no cost added, ask the seller
+# The page and the emails only show bootFit, so they can't disagree. score() adds bootFit.add to the cost and works
+# the check out again from the rules as loaded now; a saved result that differs in status or cost blocks a deal until
+# `ds boot` re-checks the listings, the same guard as a stale fair-price stamp. Nothing here is a safety sign-off.
+BOOT = {}
+BOOT_KEYS = ("status", "add")  # what makes a saved result stale; wording alone never blocks a deal
+
+
+def set_boot(rules):
+    global BOOT
+    b = (rules or {}).get("bootCheck")
+    BOOT = b if isinstance(b, dict) and num((b.get("boot") or {}).get("bslMm")) else {}
+
+
+def boot_applies(l, s):
+    """The check covers every ski listing but a flat pair, which has no bindings to check."""
+    return bool(BOOT) and kind_key(s) == "skis" and (l.get("specs") or {}).get("bindings") != "none"
+
+
+def _has_words(phrase, words):
+    want = words_of(phrase)
+    return bool(want) and all(w in words for w in want)
+
+
+def binding_row(l):
+    """(name, table row or None, takes GripWalk: True, False or None when the ad doesn't say). Rows are tried in the
+    table's order: a row fits when every word of one of its `match` phrases is in the binding's name and no `not` word is."""
+    sp = l.get("specs") or {}
+    title = re.sub(r"\s+", " ", str(l.get("title") or "")).strip()
+    name = pivot_name(re.sub(r"\s+", " ", str(sp.get("bindingModel") or "")).strip(), f"{title} ; {l.get('note') or ''}")
+    if not name:
+        return "", None, None
+    words = set(words_of(name))
+    # A demo binding: "demo" in its name, or its type when a collector recorded it or the title says so after the ski's
+    # own name ("DEMO Line Blade + Griffon 13" is a demo ski, not a demo binding).
+    after = fold(title[len(ski_part(title)):])
+    demo = "demo" in words or (sp.get("bindingType") == "demo" and ("bindingType" not in (l.get("specsAuto") or [])
+                                                                      or bool(re.search(r"\b(?:demo|adjustable|rental)\b", after))))
+    says = any(_has_words(w, words) for w in BOOT.get("gripWalkWords") or [])
+    ys = model_years(l)  # a Pivot with no generation named is the 2.0 only when every year it can be is late enough
+    year = ys["lo"] if ys else None
+    for r in BOOT.get("bindings") or []:
+        if any(_has_words(x, words) for x in r.get("not") or []):
+            continue
+        if r.get("demo"):
+            if not demo:
+                continue
+        elif not any(_has_words(x, words) for x in r.get("match") or []):
+            if not (r.get("fromYear") and year is not None and year >= r["fromYear"] and any(_has_words(x, words) for x in r.get("matchFromYear") or [])):
+                continue
+        g = r.get("gripWalk")
+        takes = True if g == "yes" else False if g == "no" else None if g == "check" else (
+            True if says or any(_has_words(x, words) for x in r.get("gripWalkNames") or []) else None)
+        return name, r, takes
+    return name, None, True if says else None
+
+
+def _mm(v):
+    return f"{v:g}"
+
+
+def boot_fit(l, s):
+    """The boot & binding check on one listing, or None when it doesn't apply. See the notes above for the results."""
+    if not boot_applies(l, s):
+        return None
+    sp = l.get("specs") or {}
+    mine = num(BOOT["boot"]["bslMm"])
+    sole = BOOT["boot"].get("sole") or "GripWalk"
+    limit = num(BOOT.get("maxGapMm")) or 30
+    cost = num(BOOT.get("remountCost")) or 0
+    money_more = f"more than {money(cost)}"
+    name, row, takes = binding_row(l)
+    # the sole length it is mounted for: stated, else estimated from the boot size (halves share a shell)
+    bsl, est, size = num(sp.get("mountedBslMm")), False, num(sp.get("mountedBootSize"))
+    if bsl is not None and not 230 <= bsl <= 400:
+        bsl = None  # not a sole length (a boot size or a ski length in the wrong field)
+    if bsl is None and size is not None:
+        bsl = num((BOOT.get("bootSizes") or {}).get(str(int(size))))
+        est = bsl is not None
+    gap = None if bsl is None else bsl - mine
+    way = "" if gap is None else ("the same as your boot" if gap == 0 else f"{_mm(abs(gap))} {'over' if gap > 0 else 'under'} your {_mm(mine)}")
+    mounted = "" if gap is None else (f"Mounted for a {_mm(size)} boot, about {_mm(bsl)} mm, {way}" if est else f"Mounted for {_mm(bsl)} mm, {way}")
+    demo = bool(row and row.get("demo"))
+    lo, hi = (row.get("fitsMm") or [None, None]) if demo else (None, None)
+    in_range = demo and lo is not None and lo <= mine <= hi
+    half = num(row.get("moveMm")) / 2 if row and num(row.get("moveMm")) else None
+    # the ski's waist: the fair-price row's own, else the width on the listing
+    fr = next((r["raw"] for r in FAIR_ROWS if r["id"] == l.get("refRow")), {})
+    waist = num(fr.get("waist_mm")) or num(sp.get("waistMm"))
+    brake = num(sp.get("brakeMm"))
+    out, notes = [], []
+    if takes is False:
+        out.append(f"{name} doesn't take {sole} soles: it needs new bindings, which cost {money_more}")
+    if brake is not None and waist is not None and brake < waist:
+        out.append(f"The {_mm(brake)} mm brake is narrower than the ski ({_mm(waist)} mm): it needs a brake swap, which costs {money_more}")
+    if gap is not None and abs(gap) > limit and not demo:
+        out.append(f"{mounted}: too far to move the heel, so the bindings have to be mounted again")
+    if demo and not in_range and lo is not None:
+        out.append(f"This demo binding adjusts {_mm(lo)} to {_mm(hi)} mm, which leaves out your {_mm(mine)}")
+    if out:
+        status, why = "remount", ". ".join(out)
+        est = est and gap is not None and abs(gap) > limit and not demo
+    elif not name:
+        status, why = "unknown", "The ad doesn't name the binding" + (f". {mounted}" if mounted else "")
+    elif demo and takes:
+        status, why, est = "fits", f"Demo binding, adjusts {_mm(lo)} to {_mm(hi)} mm, takes {sole}", False
+    elif demo:
+        status, why = "unknown", f"Demo binding, adjusts {_mm(lo)} to {_mm(hi)} mm, so the length fits, but the ad doesn't say it takes {sole}"
+    elif half is None:
+        status, why = "unknown", f"{name} isn't in the binding table" + (f". {mounted}" if mounted else ", and the ad gives no sole length or boot size")
+    elif gap is None:
+        status, why = "unknown", f"The ad gives no sole length or boot size for the {name}"
+    elif abs(gap) > half:
+        status, why = "heel", f"{mounted}. The heel moves about {_mm(half)} mm each way"
+        if takes is None:
+            notes.append(row.get("gripWalkNote") or f"{sole} not stated: ask the seller")
+    elif takes:
+        status, why = "fits", f"{mounted}. The heel moves about {_mm(half)} mm each way, and it takes {sole}"
+    else:
+        status, why = "unknown", f"{mounted}, so the length fits, but " + (row.get("gripWalkNote") or f"the ad doesn't say it takes {sole}")
+    if status == "unknown":
+        est = False
+    if sp.get("extraHoles") is True:
+        notes.append("Drilled before: ask for a photo of the plugs")
+    if brake is None and waist is not None and status != "unknown":
+        notes.append(f"Brake width not stated (needs {math.ceil(waist / 10) * 10} mm)")
+    wide = num(BOOT.get("brakeWideMm"))
+    if brake is not None and waist is not None and wide is not None and brake - waist > wide:
+        notes.append(f"The {_mm(brake)} mm brake is {_mm(brake - waist)} mm wider than the ski")
+    fit = {"status": status, "why": why[:1].upper() + why[1:]}
+    if est:
+        fit["est"] = True
+    if notes:
+        fit["notes"] = notes
+    if status in ("heel", "remount") and cost:
+        fit["add"] = int(cost) if float(cost).is_integer() else cost
+    return fit
+
+
+def boot_stale(l, fit):
+    """True when the saved result isn't what the rules say now in status or cost. Rules with no bootCheck turn the
+    check off, so nothing waits for it."""
+    if not BOOT:
+        return False
+    have, want = l.get("bootFit") or {}, fit or {}
+    return tuple(have.get(k) for k in BOOT_KEYS) != tuple(want.get(k) for k in BOOT_KEYS)
+
+
+def stamp_boot(l, s):
+    """Save the check's result on the listing (bootFit). ds.py owns the field. True if changed."""
+    fit, had = boot_fit(l, s), l.get("bootFit")
+    if fit is None:
+        l.pop("bootFit", None)
+    else:
+        l["bootFit"] = fit
+    return l.get("bootFit") != had
+
+
+def boot_label(fit):
+    if not fit:
+        return ""
+    return str((BOOT.get("labels") or {}).get(fit.get("status")) or fit.get("status")) + (" (est.)" if fit.get("est") else "")
+
+
+def boot_line(fit):
+    """The check as one line for the emails: result, cost added, why, notes, the question for the seller, the shop line."""
+    if not fit:
+        return None
+    ask = str(BOOT.get("askSeller") or "").replace("{bsl}", _mm(num(BOOT["boot"]["bslMm"]))).replace("{sole}", str(BOOT["boot"].get("sole") or "")) if BOOT else ""
+    bits = [f"Boot & binding check: {boot_label(fit)}" + (f", {money(fit['add'])} added to the cost" if fit.get("add") else ""), fit.get("why")]
+    bits += fit.get("notes") or []
+    if fit.get("status") == "unknown" and ask:
+        bits.append(f'Ask the seller: "{ask}"')
+    bits.append(BOOT.get("shopNote"))
+    return " · ".join(str(b) for b in bits if b)
+
+
 # ---------------------------------------------------------------- search limits (v2.5, mirrors itemOutside() in index.html)
 def item_outside(l, s):
     """Which of the search's item limits a listing is outside: "year" (minYear/maxYear), "miles" (maxMiles) and,
@@ -1100,18 +1341,26 @@ def score(l, s, market, nums):
     ship_in = r is not None and bool(s.get("zip")) and (home > r if home is not None else l.get("ships") is True)
     ship_cost = num(l.get("shipCost"))
     ship_est = est if (est and ship_in and l.get("ships") is not False and ship_cost is None) else None
-    cost = None if price is None else price + (ship_cost if ship_cost is not None else (ship_est or 0))
+    paid = None if price is None else price + (ship_cost if ship_cost is not None else (ship_est or 0))
+    # v2.18: a likely remount (boot & binding check) is part of what the pair costs. It never touches the fair price,
+    # the search's price ceiling or how hard the ad is checked: `paid` is the price with shipping, `cost` adds the remount.
+    fit = boot_fit(l, s)
+    stale_boot = boot_stale(l, fit)
+    stale = stale or stale_boot
+    boot_add = (num((fit or {}).get("add")) or 0) if paid is not None else 0
+    cost = None if paid is None else paid + boot_add
     pct = (ref - cost) / ref if (ref and cost is not None) else None
+    pct_paid = (ref - paid) / ref if (ref and paid is not None) else None
     thr = (num(s.get("dealPct")) if num(s.get("dealPct")) is not None else nums.get("dealPctDefault", 15)) / 100
     ceiling = num(s.get("maxPrice"))
     under_market = pct is not None and pct >= thr
-    under_ceiling = True if ceiling is None else (cost is not None and cost <= ceiling)
+    under_ceiling = True if ceiling is None else (paid is not None and paid <= ceiling)
     reachable = not (s.get("shipOutside") and r is not None and home is not None and home > r and l.get("ships") is False)
     brand = branded(l, nums.get("brandedWords", [])) and s.get("allowBranded") is not True
     verified = l.get("verified") is not False
     chk = l.get("check") or {}
-    exceptional = pct is not None and (pct >= nums.get("exceptionalPct", 35) / 100 or
-                                       (pct >= nums.get("exceptionalPrivatePct", 25) / 100 and l.get("sellerType") == "private"))
+    exceptional = pct_paid is not None and (pct_paid >= nums.get("exceptionalPct", 35) / 100 or
+                                       (pct_paid >= nums.get("exceptionalPrivatePct", 25) / 100 and l.get("sellerType") == "private"))
     need = 3 if exceptional else 2
     passed = chk.get("status") == "passed" and int(chk.get("level") or 0) >= need
     failed = chk.get("status") == "failed"
@@ -1123,7 +1372,7 @@ def score(l, s, market, nums):
     outside = item_outside(l, s)
     if table and live_ref.get("refRow") == "none" and "row" not in outside:
         outside.append("row")
-    if ceiling is not None and cost is not None and cost > ceiling:
+    if ceiling is not None and paid is not None and paid > ceiling:
         outside.append("price")
     if not reachable:
         outside.append("ship")
@@ -1162,12 +1411,12 @@ def score(l, s, market, nums):
     opened = bool(l.get("liveSign")) and hours_since(l.get("liveAt")) <= (open_h if open_h is not None else 2)
     ready = is_deal and opened
     return {"pct": pct, "ref": ref, "cost": cost, "isDeal": is_deal, "lead": lead, "checkFailed": failed,
-            "holds": holds, "stale": stale, "ready": ready, "openedRecently": opened,
+            "holds": holds, "stale": stale, "staleBoot": stale_boot, "ready": ready, "openedRecently": opened,
             "concern": concern, "reconfirm": reconfirm, "photoWork": photo_work,
             "needLevel": need, "branded": brand, "underMarket": under_market, "underCeiling": under_ceiling,
             "inRadius": in_radius, "homeDist": None if home is None else round(home), "fresh": fresh,
             "checkPassed": passed, "outside": outside, "shipEst": ship_est, "nearFirst": bool(kd.get("nearFirst")),
-            "damaged": bool(cond and cond["damage"]) and cond_blocks, "yearLead": lead and year_lead, "alt": alt, "compGap": comp_gap if comp_flag else None}
+            "damaged": bool(cond and cond["damage"]) and cond_blocks, "yearLead": lead and year_lead, "alt": alt, "bootFit": fit, "bootAdd": boot_add, "compGap": comp_gap if comp_flag else None}
 
 
 # ---------------------------------------------------------------- probably gone (v2.4, mirrors probablyGone() in index.html)
@@ -1620,7 +1869,7 @@ def op_upsert(st, items, at):
             inc = {k: v for k, v in inc.items() if k != "yearSpan"}
         elif inc.get("yearSpan"):
             inc = dict(inc, yearSpan=clean_span(inc["yearSpan"]))
-        inc = {k: v for k, v in inc.items() if k not in ("status", "specsAuto", "liveSign", "liveAt")}  # status is Cameron's; the rest ds.py's
+        inc = {k: v for k, v in inc.items() if k not in ("status", "specsAuto", "liveSign", "liveAt", "bootFit")}  # status is Cameron's; the rest ds.py's
         live = inc.pop("live", None)  # v2.12.1: the live sign (checked in dispatch before it was recorded)
         # v1.14: the listed date is kept only when readable; a card photo only as an https link.
         if "postedAt" in inc:
@@ -1705,6 +1954,7 @@ def op_upsert(st, items, at):
         if not cur.get("yearSpan"):  # an empty yearSpan takes a wrong one off again
             cur.pop("yearSpan", None)
         stamp_fair(cur, st.searches().get(cur.get("searchId")))
+        stamp_boot(cur, st.searches().get(cur.get("searchId")))
         # v2.14: a stored ad re-filed under another search (ds match now puts its model there, as when the Bent 100
         # moved to Tree & Mogul in list r3) moves to that search's file, so the file and searchId never disagree.
         home_rel = f"listings/{cur.get('searchId')}.json"
@@ -1916,7 +2166,7 @@ def op_specs(st, sid, at):
             continue
         rel = f"listings/{s_id}.json"
         m = st.read(rel, {}) or {}
-        changed = sum(1 for l in m.values() if (fill_specs(l, s) | stamp_fair(l, s)))
+        changed = sum(1 for l in m.values() if (fill_specs(l, s) | stamp_fair(l, s) | stamp_boot(l, s)))
         if changed:
             st.write(rel, m)
         n += changed
@@ -1924,16 +2174,17 @@ def op_specs(st, sid, at):
 
 
 def restamp(st):
-    """Fill specs and stamp the table's price on every listing of every table search. Returns how many changed."""
+    """Fill specs, stamp the table's price and save the boot & binding check on every listing of every table search
+    and every ski search. Returns how many changed."""
     n = 0
     for s_id, s in st.searches().items():
-        if not fair_rows(s):
+        if not fair_rows(s) and kind_key(s) != "skis":
             continue
         rel = f"listings/{s_id}.json"
         m = st.read(rel, None)
         if not m:
             continue
-        changed = sum(1 for l in m.values() if (fill_specs(l, s) | stamp_fair(l, s)))
+        changed = sum(1 for l in m.values() if (fill_specs(l, s) | stamp_fair(l, s) | stamp_boot(l, s)))
         if changed:
             st.write(rel, m)
         n += changed
@@ -1965,6 +2216,11 @@ def op_prices(st, table, at):
             st.write("searches.json", ss)
     return ((f"fair-price table saved ({len(FAIR_ROWS)} rows, list {FAIR_VERSION or 'with no version'}); " if table is not None else "")
             + f"{n} listing(s) re-priced" + (f"; {labels} search label(s) rewritten from the table" if labels else ""))
+
+
+def op_boot(st, at):
+    """v2.18: check every ski listing again against the boot and the binding table as rules.json has them now."""
+    return f"{restamp(st)} listing(s) re-checked against the boot & binding table"
 
 
 def op_unpaste(st, lid, at):
@@ -2017,6 +2273,7 @@ OPS_FN = {
     "unpaste": lambda st, a, at: op_unpaste(st, a["id"], at),
     "specs": lambda st, a, at: op_specs(st, a.get("id"), at),
     "prices": lambda st, a, at: op_prices(st, a.get("table"), at),
+    "boot": lambda st, a, at: op_boot(st, at),
     "beat": lambda st, a, at: op_beat(st, a["collector"], a["beat"], at),
     "started": lambda st, a, at: op_started(st, a["collector"], a["start"], at),
 }
@@ -2105,6 +2362,7 @@ def replay(st, ops):
     st.reset_cache()
     set_kinds(st.rules())
     set_fair(st.fair())
+    set_boot(st.rules())
     skipped = []
     for o in ops:
         try:
@@ -2194,6 +2452,8 @@ def line(l, sc=None):
         bits.append(f"{sc['pct']*100:.0f}% under" if sc["pct"] >= 0 else f"{-sc['pct']*100:.0f}% over")
     if sc and sc.get("shipEst"):
         bits.append(f"+{money(sc['shipEst'])} ship est.")
+    if sc and sc.get("bootAdd"):
+        bits.append(f"+{money(sc['bootAdd'])} remount")
     ys = model_years(l)
     if l.get("refAlt"):
         bits.append(f"YEAR {years_text(ys).upper() if ys else 'UNKNOWN'} (priced as the older version; newer version fair {money(l['refAlt'])})")
@@ -2210,7 +2470,7 @@ def line(l, sc=None):
     if isinstance(ck.get("condition"), dict) and ck["condition"].get("grade"):
         bits.append(f"condition {ck['condition']['grade']}" + (f" ({', '.join(ck['condition']['damage'])})" if ck["condition"].get("damage") else ""))
     if sc and sc.get("stale"):
-        bits.append("STAMP STALE (the list changed; run ds prices stamp)")
+        bits.append("BOOT CHECK STALE (run ds boot)" if sc.get("staleBoot") else "STAMP STALE (the list changed; run ds prices stamp)")
     if sc and sc.get("isDeal"):
         bits.append("DEAL, READY TO EMAIL" if sc.get("ready") else
                     "DEAL, NOT READY TO EMAIL (re-open the ad and send its live sign first)")
@@ -2404,15 +2664,16 @@ def rate_of(l, s, sc, nums, rc):
 
 
 def deal_at(l, s, sc, nums):
-    """The asking price at or under which the listing crosses the deal line, its shipping counted (dealAt in index.html)."""
+    """The asking price at or under which the listing crosses the deal line, its shipping and any likely remount
+    counted (dealAt in index.html)."""
     price = num(l.get("price"))
     if not sc.get("ref") or price is None or is_bid(l) or sc.get("damaged"):
         return None
     thr = (num(s.get("dealPct")) if num(s.get("dealPct")) is not None else nums.get("dealPctDefault", 15)) / 100
-    ship = (sc["cost"] - price) if sc.get("cost") is not None else 0
-    x = math.floor(sc["ref"] * (1 - thr) - ship)
+    extra = (sc["cost"] - price) if sc.get("cost") is not None else 0  # shipping, plus a likely remount (v2.18)
+    x = math.floor(sc["ref"] * (1 - thr) - extra)
     if num(s.get("maxPrice")) is not None:
-        x = min(x, math.floor(num(s.get("maxPrice")) - ship))
+        x = min(x, math.floor(num(s.get("maxPrice")) - extra + (sc.get("bootAdd") or 0)))
     return x if x > 0 else None
 
 
@@ -2510,6 +2771,8 @@ def cmd_queue(st, argv):
             if sc["holds"]:
                 # v2.13: a held lead (table search) needs what it is missing settled from the ad, its photos or the seller.
                 why += f"; settle {', '.join(HOLD_TEXT.get(h, h) for h in sc['holds'])} from the ad and photos (no alert until then)"
+            if (sc["bootFit"] or {}).get("status") == "unknown":
+                why += "; for the boot check, read the binding's name, its sole-length mark and the brake width if a photo shows them"
             if sc["yearLead"]:
                 why += ", settle the model year from the topsheet (a deal only if it is the newer version)"
             if not sc["reconfirm"] and graphics_for(st, l, s):
@@ -2600,12 +2863,15 @@ def cmd_queue_mail(st, argv):
             rows.append((l, sc, (-(sc["pct"] or 0), sc["homeDist"] if sc["homeDist"] is not None else 1e9), why))
     rows.sort(key=lambda x: x[2])
     if "--json" in argv:
-        print(json.dumps([dict(l, _score=sc, _why=why, _dealAt=deal_at(l, s, sc, nums), _daysListed=days_listed(l)) for l, sc, _, why in rows], indent=1, ensure_ascii=False))
+        print(json.dumps([dict(l, _score=sc, _why=why, _dealAt=deal_at(l, s, sc, nums), _daysListed=days_listed(l),
+                               _boot=boot_line(sc["bootFit"])) for l, sc, _, why in rows], indent=1, ensure_ascii=False))
         return
     if head:
         print(head)
     for l, sc, _, why in rows:
         print(line(l, sc) + f" | {why}")
+        if sc["bootFit"]:
+            print("    BOOT: " + boot_line(sc["bootFit"]))
     print(f"({len(rows)} {'watched listing(s) with news for Cameron' if kind == 'watched' else 'Close listing(s) near you'})")
 
 
@@ -2704,6 +2970,8 @@ def cmd_score(st, sid):
             pl = condition_line(l, s)  # v2.17: goes into the deal email word for word, like ROW
             if pl:
                 print("    PHOTOS: " + pl)
+            if sc["bootFit"]:  # v2.18: the same, under PHOTOS
+                print("    BOOT: " + boot_line(sc["bootFit"]))
     print(f"({n} deal-priced, {ready} ready to email; {outs} outside the search's limits left out, never deals)")
     if waiting:
         print("Email only listings marked READY TO EMAIL. A DEAL that isn't ready needs its ad re-opened and upserted with its live sign; then run ds score again.")
@@ -2724,7 +2992,9 @@ def alert_refusal(st, lid):
     if sc["ready"]:
         return None
     why = []
-    if sc["stale"]:
+    if sc["staleBoot"]:
+        why.append("its boot & binding check is out of date (run ds boot)")
+    elif sc["stale"]:
         why.append("its fair-price stamp is from an older list (run ds prices stamp)")
     if sc["outside"]:
         why.append("it is outside the search (" + ", ".join(sc["outside"]) + ")")
@@ -2848,6 +3118,11 @@ def table_check(st):
     if stale:
         warns.append(f"{len(stale)} listing(s) carry a fair-price stamp from an older list ({', '.join(stale[:4])}{' ...' if len(stale) > 4 else ''}): "
                      "run `ds prices stamp` now, before any scoring or email")
+    old = [lid for lid, l in L.items() if not l.get("gone") and kind_key(ss.get(l.get("searchId"))) == "skis"
+           and boot_stale(l, boot_fit(l, ss[l["searchId"]]))]
+    if old:
+        warns.append(f"{len(old)} listing(s) carry a boot & binding check that is out of date ({', '.join(old[:4])}{' ...' if len(old) > 4 else ''}): "
+                     "run `ds boot` now, before any scoring or email")
     kws = {q for x in tables.values() for q in fair_queries(fair_rows(x))}
     for run in sorted(st.runs(), key=lambda r: str(r.get("at") or ""), reverse=True):  # newest first
         if run.get("collector") == "cloud" and run.get("searchId") in tables:
@@ -3071,6 +3346,30 @@ def cmd_prices(st, argv):
         print("  one at a time elsewhere: " + " · ".join(q))
 
 
+def cmd_boot(st, argv):
+    """boot: print the boot record and the binding table, check every ski listing again, and count the results."""
+    if not BOOT:
+        die("boot: rules.json has no bootCheck with a boot sole length, so there is nothing to check against")
+    b = BOOT["boot"]
+    print(f"Boot: {b.get('name') or 'boot'} · {_mm(num(b['bslMm']))} mm sole · {b.get('sole')} · a likely remount adds {money(BOOT.get('remountCost'))} · "
+          f"heel remount up to {_mm(num(BOOT.get('maxGapMm')) or 30)} mm off, remount past that")
+    for r in BOOT.get("bindings") or []:
+        g = {"yes": "takes GripWalk", "no": "no GripWalk", "check": r.get("gripWalkNote") or "GripWalk: check"}.get(
+            r.get("gripWalk"), "takes GripWalk when the name says so" + (f" (and {', '.join(r['gripWalkNames'])})" if r.get("gripWalkNames") else ""))
+        move = f"fits {r['fitsMm'][0]}-{r['fitsMm'][1]} mm" if r.get("demo") else f"heel moves {_mm(num(r.get('moveMm')))} mm in all"
+        print(f"  {r.get('id')}: {r.get('name')} | {move} | {g} | source: {r.get('source')}")
+    record(st, "boot", {})
+    ss, L, nums = st.searches(), st.all_listings(), st.rules().get("numbers", {})
+    for sid, s in ss.items():
+        if kind_key(s) != "skis":
+            continue
+        mk, n = market_for(s, sid, L, nums), {}
+        for l in L.values():
+            if l.get("searchId") == sid and l.get("bootFit") and not l.get("gone") and l.get("status") != "passed" and not outside_hidden(l, score(l, s, mk, nums)):
+                n[l["bootFit"]["status"]] = n.get(l["bootFit"]["status"], 0) + 1
+        print(f"  [{sid}] " + (" · ".join(f"{boot_label({'status': k})} {n[k]}" for k in ("fits", "heel", "remount", "unknown") if n.get(k)) or "no open pairs with bindings"))
+
+
 # v2.15.1: the largest Craigslist OR query the cloud reader has read: 6 keywords, 139 characters URL-encoded (Carvers
 # on Dec 16). One of 8 keywords failed on Dec 17, and 4 queries per area (24 reads) hit the reader's rate limit on Dec 22.
 CL_QUERY_MAX_WORDS, CL_QUERY_MAX_CHARS = 6, 140
@@ -3289,6 +3588,7 @@ def main():
     st = Store(root)
     set_kinds(st.rules())
     set_fair(st.fair())
+    set_boot(st.rules())
     if not COLLECTOR and os.path.exists(st.path(".ds-collector")):
         COLLECTOR = open(st.path(".ds-collector")).read().strip()
     if not argv or argv[0] in ("help", "-h", "--help"):
@@ -3409,6 +3709,8 @@ def dispatch(st, c, a):
         record(st, "specs", {"id": a[0] if a else None})
     elif c == "prices":
         cmd_prices(st, a)
+    elif c == "boot":
+        cmd_boot(st, a)
     elif c == "match":
         cmd_match(st, a)
     elif c == "commit":
