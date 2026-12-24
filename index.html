@@ -161,13 +161,9 @@ table.sites td{padding:10px;border-bottom:1px solid var(--line);vertical-align:t
 .row .title a:hover{border-color:var(--accent)}
 .row select{grid-row:span 2;align-self:center}
 .meta{min-width:0;font-size:14px;color:var(--muted);display:flex;flex-wrap:wrap;gap:2px 12px;overflow-wrap:anywhere}
-.meta .lnote{flex-basis:100%;color:var(--warn)}
-.meta .cnote{flex-basis:100%}
 .cond b{color:var(--good);font-weight:600} .cond.warn b{color:var(--warn)} .cond.bad b{color:var(--bad)} .cond.plain b{color:var(--ink)}
-.meta .cond{flex-basis:100%}
-.meta .cnote.bad{color:var(--bad)}
-.meta .cut{color:var(--good);font-weight:600}
-.meta .up{color:var(--bad);font-weight:600}
+.det .cond{display:inline}
+.det .cnote.bad{color:var(--bad)}
 .pill{font-size:12px;font-weight:600;border-radius:999px;padding:1px 9px;font-family:var(--mono);justify-self:start;white-space:nowrap}
 .pill.deal,.pill.ok{background:var(--good-soft);color:var(--good)}
 .pill.near,.pill.unv{background:var(--warn-soft);color:var(--warn)}
@@ -419,7 +415,6 @@ body.sheet-open{overflow:hidden}
   .dcard.noimg .dbody{grid-column:1}
   .dcard h3{font-size:15px}
   .dcard .note{display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
-  .dcard .note + .note{display:none}
   .fbar select{max-width:7.6em}
 }
 
@@ -460,10 +455,23 @@ body.sheet-open{overflow:hidden}
 .seg .newc{font-size:11.5px;font-weight:700;color:var(--accent)}
 .seg button[aria-pressed="true"] .newc{color:#f3c9a8}
 .meta .why{flex-basis:100%;color:var(--fg);background:var(--sunk);border-radius:8px;padding:8px 10px;font-size:13.5px;line-height:1.45}
-.meta .hist{flex-basis:100%;font-family:var(--mono);font-size:13px;color:var(--fg)}
-.meta .hbtn{font-size:14px}
+.tags{display:inline-flex;flex-wrap:wrap;gap:4px 6px}
+.tag{font:600 12.5px/1.5 var(--body);color:var(--head);border:1px solid var(--line);border-radius:6px;padding:0 7px;white-space:nowrap}
+.tag.yr{background:var(--sunk);border-color:transparent}
+.tag.yr.warn{background:var(--warn-soft);color:var(--warn)}
+.meta .where{overflow-wrap:anywhere}
+.meta .boot1{color:var(--fg)}
+.boot1 .bl{font-weight:600}
+.boot1 .bl.ok{color:var(--good)}
+.boot1 .bl.warn{color:var(--warn)}
+.boot1 .bl.bad{color:var(--bad)}
+.meta .detbtn{font-size:inherit;padding:0}
+.det{flex-basis:100%;margin:4px 0 0;padding:10px 12px;background:var(--sunk);border-radius:8px;display:grid;gap:7px;color:var(--fg);font-size:13.5px;line-height:1.45}
+.det > div{display:grid;grid-template-columns:84px minmax(0,1fr);gap:0 10px}
+.det dt{color:var(--muted)}
+.det dd{margin:0;overflow-wrap:anywhere}
+.det .warn dd{color:var(--warn)}
 /* v2.18: the boot & binding check line */
-.meta .boot{flex-basis:100%;color:var(--fg);line-height:1.45}
 .boot .bl{font-weight:600}
 .boot .bl.ok{color:var(--good)}
 .boot .bl.warn{color:var(--warn)}
@@ -491,6 +499,7 @@ body.sheet-open{overflow:hidden}
 .gbody{padding:10px 12px 12px;display:grid;gap:6px;align-content:start;min-width:0}
 .gtop{display:flex;gap:6px 8px;align-items:baseline;flex-wrap:wrap}
 .gtop .amt{font-family:var(--mono);font-size:18px;color:var(--head)}
+.gtop .was{font-family:var(--mono);font-size:13px;color:var(--muted);text-decoration:line-through}
 .gcard .title{font-weight:600;font-size:15px;line-height:1.3;min-width:0;overflow-wrap:anywhere}
 .gcard .title a{color:var(--head);text-decoration:none;border-bottom:1px solid var(--line)}
 .gcard .meta{font-size:13px;gap:2px 10px}
@@ -847,9 +856,10 @@ const RULES = {
   brandedWords:["rebuilt","salvage","reconstructed","flood","lemon","junk","bonded"]
 };
 let RULES_DOC = null;
+let GUIDE = [];  // v2.19: ski-graphics.json models, the year guide (read only)
 let FAIR = null;  // v2.9: fair-prices.json, the fair-price list the table searches are priced from (read only)
 const TABS = ["listings","searches","sites","checks","how"];
-const PAGE_VERSION = "2.18";
+const PAGE_VERSION = "2.19";
 let ARCH = null, archState = "loading";
 const EMPTY = document.getElementById("empty").outerHTML;
 const $ = id => document.getElementById(id);
@@ -1192,6 +1202,31 @@ function yearOpen(l, s, row){
   for(let k=y.lo;k<=y.hi;k++) if(!rows.some(r=>r.a<=k && k<=r.b)) return true;
   return false;
 }
+/* The year and type tags on every ski card (v2.19). The year is what the ad says ("2026"), or an estimate: what the
+   photos show ("2024 or 2025 est."), or, until a photo has been read, every year the model was sold in, from the year
+   guide ("2020 to 2027 est."). An estimate off the guide is display only: it never prices, holds or hides a listing. */
+function madeYears(l, s){
+  const n=x=>String(x||"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim(), row=fairRows(s).find(r=>String(r.id||"")===String(l?.refRow));
+  const sp=specsOf(l), want=n(row?.ski || row?.model || [sp.brand, sp.model].filter(Boolean).join(" "));
+  const has=(a,b)=>(" "+a+" ").includes(" "+b+" "), g=GUIDE.find(m=>n(m?.ski)===want) || GUIDE.find(m=>m?.ski && (has(want,n(m.ski)) || has(n(l.title),n(m.ski))));
+  const ys=(g?.looks||[]).flatMap(k=>Array.isArray(k?.years)?k.years:[]).map(num).filter(y=>y!=null);
+  return ys.length ? [Math.min(...ys), Math.max(...ys)] : null;
+}
+function yearTag(l, s){
+  const y=modelYears(l);
+  if(y?.clash) return {txt:`${y.ad} in the ad, ${spanTxt(...y.photo)} in the photos`, est:true, warn:true, tip:"The ad and the photos disagree. Ask the seller."};
+  if(y && y.ad!=null) return {txt:String(y.ad), est:false, tip:"Model year from the ad"};
+  if(y) return {txt:`${spanTxt(y.lo,y.hi)} est.`, est:true, tip:"Estimated from the graphics in the photos"};
+  const m=madeYears(l,s);
+  return m ? {txt:`${spanTxt(...m)} est.`, est:true, tip:"No photo matched to a year yet, so this is every year the model was sold"} : {txt:"year unknown", est:true, warn:true, tip:"The ad doesn't say and no photo has been matched to a year"};
+}
+function skiTags(l, s){
+  if(kindKey(s)!=="skis" || l.pastedOnly) return "";
+  const y=yearTag(l,s);
+  return `<span class="tags"><span class="tag yr${y.warn?" warn":""}" title="${esc(y.tip)}">${esc(y.txt)}</span><span class="tag" title="${esc(s.quiverSlot||"The search this ski fits")}">${esc(s.name)}</span></span>`;
+}
+// Skis show the year in its tag, so their title leads with the ski. Everything else keeps the year in the title.
+function cardTitle(l, s){ return skiTags(l,s) ? String(l.title||"") : titleWithYear(l); }
 /* Condition from the photos (v2.17, rules v1.20; same as ds.py cond_of(), needs_condition()). The PC's photo check rates
    each potential ski deal on the scale in rules.json kinds.skis.condition. A pair with serious damage is never a deal; one
    that passed its check before ratings existed is held until it is rated. Null for a kind without a scale. */
@@ -1206,15 +1241,18 @@ function condOf(l, s){
     seen:[...parts.keys()].filter(k=>seen[k]).map(k=>`${name(k)}: ${seen[k]}`), notShown:(Array.isArray(c.notShown)?c.notShown:[]).map(name)};
 }
 function needsCondition(l, s){ const c=condOf(l,s), k=l?.check||{}; return !!c && !c.grade && k.status==="passed" && Number(k.level||0)>=2 && !isConfirmed(l); }
-// "Good condition, 2024 or 2025 from the photos · topsheets: light scuffs near the tips · not shown: edges". Short form
-// for cards: the first part only. Empty when no photo check has rated the pair or read its year.
-function condHtml(l, s, short){
-  const c=condOf(l,s), y=modelYears(l); if(!c || (!c.grade && !y?.photo)) return "";
-  const yt=y ? yearsTxt(y) : "year not known";
-  const head=c.grade ? `${c.say}${c.damage.length?` (${c.damage.join(", ")})`:""}, ${yt}` : yt.charAt(0).toUpperCase()+yt.slice(1);
-  const cls=!c.grade?" plain":c.damage.length?" bad":(c.blocks||c.grade==="worn")?" warn":"";
-  const rest=short ? [] : [...c.seen, ...(c.notShown.length?[`not shown: ${c.notShown.join(", ")}`]:[])];
-  return `<span class="cond${cls}"${c.grade?` title="${esc("Rated from the ad's photos"+(l.check?.condition?.at?` ${ago(l.check.condition.at)}`:""))}"`:""}><b>${esc(head)}</b>${rest.length?` · ${esc(rest.join(" · "))}`:""}</span>`;
+// "Good condition", with any damage named: one phrase for the card.
+function condShort(l, s){
+  const c=condOf(l,s); if(!c?.grade) return "";
+  const cls=c.damage.length?" bad":(c.blocks||c.grade==="worn")?" warn":"", at=l.check?.condition?.at;
+  return `<span class="cond${cls}" title="${esc("Rated from the ad's photos"+(at?` ${ago(at)}`:""))}"><b>${esc(c.say)}${c.damage.length?` (${esc(c.damage.join(", "))})`:""}</b></span>`;
+}
+// "Good condition · topsheets: light scuffs near the tips · not shown: edges", for Details; condShort() is the card's version.
+// Empty until a photo check has rated the pair. The year has its own tag and line (v2.19).
+function condHtml(l, s){
+  const c=condOf(l,s); if(!c?.grade) return "";
+  const rest=[...c.seen, ...(c.notShown.length?[`not shown: ${c.notShown.join(", ")}`]:[])];
+  return `${condShort(l,s)}${rest.length?` · ${esc(rest.join(" · "))}`:""}`;
 }
 function isTable(s){ return !!(s && s.priceList) && s.pricing==="per-item"; }
 function fairRows(s){ const pl=String(s?.priceList||"").trim().toLowerCase(), rows=Array.isArray(FAIR?.rows)?FAIR.rows:[]; return pl ? rows.filter(r=>r && typeof r==="object" && String(r.list||"").trim().toLowerCase()===pl) : []; }
@@ -1352,6 +1390,12 @@ function bootHtml(l, s, tag){
   const ask=f.status==="unknown" && bootAsk() ? ` Ask the seller: “${esc(bootAsk())}”` : "";
   const shop=bootCfg().shopNote ? ` <span class="shop">${esc(bootCfg().shopNote)}.</span>` : "";
   return wrap(`${name}<span class="bl ${BOOT_CLS[f.status]||""}">${esc(bootLabel(f))}</span>${f.add?` (+${money(f.add)})`:""}. ${bits.length?bits.join(". ")+".":""}${ask}${shop}`);
+}
+// The card's one-line version (v2.19): "Boot: Fits (est.)". The why, the notes and the seller question are under Details.
+function bootShort(l, s){
+  if(!bootCfg() || kindKey(s)!=="skis" || l.gone || l.pastedOnly) return "";
+  const f=bootOf(l); if(!f) return specsOf(l).bindings==="none" ? "<span>Flat, no bindings</span>" : "";
+  return `<span class="boot1">Boot: <span class="bl ${BOOT_CLS[f.status]||""}">${esc(bootLabel(f))}</span>${f.add?` (+${money(f.add)})`:""}</span>`;
 }
 function outsideHidden(l, sc){ return sc.outside.length>0 && (l.status||"new")==="new"; }
 function marketFor(s){
@@ -2185,15 +2229,14 @@ function clearFilters(){ const sort=F.sort; F=defaultF(); F.sort=sort; $("q").va
 
 /* --- checked-deal strip: the Brief's deal cards, now at the top of the list; it follows every filter except Deal state --- */
 function dealCard(r){
-  const {l,s,sc}=r, u=photoOf(l);
-  const dist=sc.homeDist==null?"":`${Math.round(sc.homeDist).toLocaleString("en-US")} mi`;
-  const where=[isAll()?s.name:"", site(l.source).name, l.location, sc.inRadius&&sc.homeDist!=null?"near you":"", dist].filter(Boolean).join(" · ");
+  const {l,s,sc}=r, u=photoOf(l), tags=skiTags(l,s);
+  const facts=[condShort(l,s), bootShort(l,s), l.miles?`<span class="num">${miles(l.miles)}</span>`:""].filter(Boolean).join(" · ");
   return `<a class="dcard${u&&/^https:\/\//.test(u)?"":" noimg"}" href="${esc(l.url||"#")}" target="_blank" rel="noopener" title="${esc(l.check?.summary?"Checked: "+l.check.summary:"")}">
     ${u&&/^https:\/\//.test(u)?`<img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentNode.classList.add('noimg');this.remove()">`:""}
     <div class="dbody"><div class="dtop"><span class="amt">${money(l.price)}</span><span class="pill deal">${Math.round(sc.pct*100)}% under</span>${num(l.shipCost)?`<span class="note">+ ${money(l.shipCost)} ship</span>`:sc.shipEst?`<span class="note">+ ${money(sc.shipEst)} ship (est.)</span>`:""}</div>
-    <h3>${esc(titleWithYear(l))}</h3><div class="note">${esc(where)}${s.pricing==="per-item"&&l.refPrice?` · fair used ${money(l.refPrice)}`:""}${sc.compGap!=null?` · comps differ (${money(l.compPrice)})`:""}</div>
-    ${condHtml(l,s)?`<div class="note">${condHtml(l,s)}</div>`:""}
-    <div class="note">Price confirmed on the ad ${esc(ago(sc.confirmedAt))}</div>${bootOf(l)&&bootCfg()?`<div class="note">Boot &amp; binding check: ${esc(bootLabel(bootOf(l)))}${sc.remount?` (+${money(sc.remount)}, counted)`:""}</div>`:""}</div></a>`;
+    <h3>${esc(cardTitle(l,s))}</h3>${tags}
+    <div class="note">${esc([!tags&&isAll()?s.name:"", whereShort(l, sc.homeDist)].filter(Boolean).join(" · "))}</div>
+    ${facts?`<div class="note">${facts}</div>`:""}</div></a>`;
 }
 function renderStrip(rows){
   const el=$("dealStrip");
@@ -2213,13 +2256,13 @@ function renderStrip(rows){
 }
 
 /* --- one listing row --- */
-const whyOpen=new Set(), histOpen=new Set(), noteOpen=new Set(), noteDraft=new Map(), tgtOpen=new Set(), tgtDraft=new Map();
+const detOpen=new Set(), whyOpen=new Set(), noteOpen=new Set(), noteDraft=new Map(), tgtOpen=new Set(), tgtDraft=new Map();
 // Compare side by side (v2.12): up to 4 listings, kept for this browser tab.
 const CMP_MAX=4;
 let CMP=(()=>{ try{ const v=JSON.parse(sessionStorage.getItem("ds.cmp")||"[]"); return Array.isArray(v)?v.map(String).slice(0,CMP_MAX):[]; }catch(e){ return []; } })();
 function saveCmp(){ try{ sessionStorage.setItem("ds.cmp", JSON.stringify(CMP)); }catch(e){} }
 let VIEW=(()=>{ try{ return localStorage.getItem("ds.view")==="gallery"?"gallery":"list"; }catch(e){ return "list"; } })();
-// The price column: rating label (tap for the math), how far under or over, and the deal-at price.
+// The price column: rating label (tap for the math) and the deal-at price, or how far under when it already is one.
 function priceBits(r){
   const {l,s,sc,pg,bid}=r;
   if(l.gone || pg!=null) return {pill:"", sub:""};
@@ -2227,7 +2270,7 @@ function priceBits(r){
   if(sc.pct!=null){
     const k=r.rate, at=k!=="deal"?dealAt(l,s,sc):null, rl=sc.damaged?"Damaged":rateLabel(k);
     return {pill:`<button type="button" class="pill rate ${sc.damaged?"bad":RATE_CLS[k]}" data-why="${esc(l.id)}" aria-expanded="${whyOpen.has(l.id)}" aria-label="${esc(rl)}: show how it's priced">${esc(rl)}</button>`,
-      sub:`<span class="pct">${esc(pctText(sc.pct,s))}</span>${at?`<span class="dat">deal at ${money(at)}</span>`:""}`};
+      sub:at?`<span class="dat">deal at ${money(at)}</span>`:`<span class="pct">${esc(pctText(sc.pct,s))}</span>`};  // v2.19: one number; the tap has the rest
   }
   if(isTable(s)) return {pill:l.refRow==="none"?"":`<span class="pill over" title="The ad doesn't name a model on your fair-price list, so it has no fair price yet">not priced</span>`, sub:""};
   if(s.pricing==="per-item") return {pill:`<span class="pill over">fair price pending</span>`, sub:""};
@@ -2272,81 +2315,80 @@ function trackHtml(l){
     : `${m.note?`<span class="tn">“${esc(m.note)}”</span>`:""}${canWrite?btn("note",m.note?"Edit note":"Add note"):""}`;
   return `<span class="track">${bits.length?`<span class="tl">${bits.join(" · ")}</span>`:""}${btns}${noteUi}</span>`;
 }
-function histHtml(l){
-  const ps=priceStats(l); if(!ps.changes) return {btn:"", body:""};
-  const open=histOpen.has(l.id);
-  const btn=`<button type="button" class="linkbtn hbtn" data-hist="${esc(l.id)}" aria-expanded="${open}">${ps.cuts?`${ps.cuts} cut${ps.cuts===1?"":"s"}, lowest ${money(ps.low)}`:"price history"}</button>`;
-  const body=open?`<span class="hist">${ps.seq.map((x,i)=>`${money(x.price)}${x.from?` from ${esc(monD(x.from))}`:""}${i===ps.seq.length-1?" (now)":""}`).join(" → ")}</span>`:"";
-  return {btn, body};
+function histText(l){
+  const ps=priceStats(l); if(!ps.changes) return "";
+  return ps.seq.map((x,i)=>`${money(x.price)}${x.from?` from ${monD(x.from)}`:""}${i===ps.seq.length-1?" (now)":""}`).join(" → ");
 }
-function rowHtml(r){
-  const {l,s,sc,d,ds,st,pg}=r;
-  const off=l.gone || pg!=null, pb=priceBits(r);
-  // Outside the search's own limits (v2.5): says which limit, in place of the old "over your ceiling" note.
+/* --- what a card says (v2.19) ---
+   A card is short: price, title, year and type, where, and one line on condition and boot fit. Everything else the
+   collectors found sits under Details, one labelled line each, in List and Photos alike. */
+function whereShort(l, d){ return [l.location, d!=null?`${Math.round(d).toLocaleString("en-US")} mi`:"", site(l.source).name.replace(/ Marketplace$/,""), freshListed(l)?"":listedText(l)].filter(Boolean).join(" · "); }
+function detBtn(l){ const o=detOpen.has(l.id); return `<button type="button" class="linkbtn detbtn" data-det="${esc(l.id)}" aria-expanded="${o}">${o?"Less":"Details"}</button>`; }
+// Everything about one listing that both views share: the pills, the short facts and the Details lines.
+function cardParts(r){
+  const {l,s,sc,d,ds,pg}=r, off=l.gone || pg!=null, tags=skiTags(l,s);
   const outTxt=!off && sc.outside.length ? outsideText(l,s,sc) : "";
-  const outPill=outTxt?`<span class="pill over" title="${esc(outTxt)}">outside search</span>`:"";
-  const outNote=outTxt?`<span class="away">outside this search: ${esc(outTxt)}</span>`:"";
   // v2.9 table searches: the model year isn't known yet (priced as the cheaper version), and a live comp far from the list's price.
   const ys=modelYears(l), adDiffers=ys?.clash?`The ad says ${ys.ad} but the photos show ${spanTxt(...ys.photo)}`:"";
-  const whichYr=adDiffers || (ys ? `The photos narrow the model year to ${spanTxt(ys.lo,ys.hi)}` : "The ad doesn't say the model year");
-  const yearPill=(!off && (sc.alt!=null || adDiffers))?`<span class="pill unv" title="${esc(whichYr+(sc.alt!=null?`, so it is priced as the older version (${money(l.refPrice)}). The newer version's fair price is ${money(sc.alt)}.${sc.yearLead?" At that price this would be a deal, so the photo check settles the year first.":""}`:". Ask the seller which it is."))}">year ${adDiffers?"unclear":ys?"open":"unknown"}</span>`:"";
-  const compPill=(!off && sc.compGap!=null)?`<span class="pill unv" title="${esc(`A comparable for sale now is ${money(l.compPrice)}${l.compBasis?` (${l.compBasis})`:""}, ${Math.round(Math.abs(sc.compGap)*100)}% ${sc.compGap>0?"above":"below"} your list's ${money(sc.ref)}. The list price may need a look.`)}">comps differ</span>`:"";
   // v2.13: what a deal-priced table listing still needs before it can be a deal, and a stamp from an older list.
   const holdTxt=(!off && sc.lead && sc.holds.length)?sc.holds.map(h=>HOLD_TEXT[h]||h).join(", "):"";
-  const holdPill=holdTxt?`<span class="pill unv" title="${esc(`No deal alert until the ad or photos show ${holdTxt}.`)}">on hold</span>`:"";
-  const holdNote=holdTxt?`<span class="away">no deal alert until the ad or photos show ${esc(holdTxt)}</span>`:"";
-  const stalePill=(!off && sc.stale)?`<span class="pill unv" title="Priced from an older version of your list or boot check. The next run re-prices it; until then it can't be a deal.">list changed</span>`:"";
-  const yearNote=(!off && sc.yearLead)?`<span class="away">a deal only if it is the newer version (fair ${money(sc.alt)}): ${adDiffers?`${esc(adDiffers.charAt(0).toLowerCase()+adDiffers.slice(1))}, so ask the seller`:sc.concern?(ys?`the photos show ${esc(spanTxt(ys.lo,ys.hi))}, so ask the seller which`:"the ad and photos don't show the year, so ask the seller"):"the year is being checked"}</span>`:"";
-  const radiusNote=(sc.isDeal && sc.radius!=null && s.zip)?(sc.inRadius?`<span class="flag">near you</span>`:(sc.homeDist==null?`<span class="away">location unknown</span>`:`<span class="away">outside your ${Number(sc.radius).toLocaleString("en-US")} mi</span>`)):"";
-  const unv=l.gone?`<span class="pill over">gone</span>`:pg!=null?`<span class="pill over" title="Nothing has shown this ad for ${pg} days though its site was read fine. It comes back if it shows up again.">probably gone</span>`:(l.verified===false?`<span class="pill unv">unverified</span>`:"");
-  const tb=branded(l)?`<span class="pill unv">${esc(l.titleStatus||"branded")} title</span>`:"";
-  const ck=l.check||null;
-  const ckLabel=!ck?"":ck.status==="passed"?`<span class="pill ok" title="${esc((ck.positives||[]).join('; '))}">checked ✓${ck.level>=3?" ×2":""}${ck.photos?` · ${ck.photos} photos`:""}</span>`:ck.status==="failed"?`<span class="pill bad">failed check</span>`:ck.status==="caution"?`<span class="pill unv">caution</span>`:`<span class="pill over">check pending</span>`;
-  // v2.17: the condition line above already names the damage, so the flag ds.py adds for it isn't repeated here.
-  const flags=(ck?.flags||[]).filter(f=>!(ck.condition && /^(Damaged: |Condition not clear from the photos)/.test(f)));
-  const ckNote=ck&&(ck.summary||flags.length)?`<span class="cnote${ck.status==="failed"?" bad":""}">${esc(ck.summary||"")}${flags.length?` Concerns: ${esc(flags.join("; "))}`:""}</span>`:"";
-  const lnote=l.note?`<span class="lnote">${esc(l.note)}</span>`:"";
-  const distTxt=d!=null?`<span class="dist">${Math.round(d).toLocaleString("en-US")} mi away</span>`:"";
-  const photos=(l.photosUrl||l.url)?`<a class="photos" href="${esc(l.photosUrl||l.url)}" target="_blank" rel="noopener">Ad ↗</a>`:"";
+  const ck=l.check||null, pill=(cls,txt,tip)=>`<span class="pill ${cls}"${tip?` title="${esc(tip)}"`:""}>${txt}</span>`;
+  const pills=[
+    !off && freshListed(l) ? pill("ok","listed today","The ad says it was listed in the last 24 hours") : "",
+    l.gone ? pill("over","gone") : pg!=null ? pill("over","probably gone",`Nothing has shown this ad for ${pg} days though its site was read fine. It comes back if it shows up again.`) : l.verified===false ? pill("unv","unverified","The price isn't confirmed on the ad yet") : "",
+    outTxt ? pill("over","outside search",outTxt) : "",
+    holdTxt ? pill("unv","on hold",`No deal alert until the ad or photos show ${holdTxt}.`) : "",
+    !off && sc.stale ? pill("unv","list changed","Priced from an older version of your list or boot check. The next run re-prices it; until then it can't be a deal.") : "",
+    !off && sc.compGap!=null ? pill("unv","comps differ",`A comparable for sale now is ${money(l.compPrice)}${l.compBasis?` (${l.compBasis})`:""}, ${Math.round(Math.abs(sc.compGap)*100)}% ${sc.compGap>0?"above":"below"} your list's ${money(sc.ref)}. The list price may need a look.`) : "",
+    branded(l) ? pill("unv",`${esc(l.titleStatus||"branded")} title`) : "",
+    !ck ? "" : ck.status==="passed" ? pill("ok",`checked ✓${ck.level>=3?" ×2":""}`,[ck.photos?`${ck.photos} photos`:"", ...(ck.positives||[])].filter(Boolean).join("; ")) : ck.status==="failed" ? pill("bad","failed check") : ck.status==="caution" ? pill("unv","caution",ck.summary) : pill("over","check pending"),
+  ].join("");
+  const ship=num(l.shipCost) ? `+${money(l.shipCost)} shipping` : sc.shipEst ? `+${money(sc.shipEst)} shipping est.` : "";
+  const facts=[condShort(l,s), off?"":bootShort(l,s)].filter(Boolean).join("");
+  const where=`<span class="where">${esc([!tags&&isAll()?s.name:"", l.miles?miles(l.miles):"", whereShort(l,d), ship].filter(Boolean).join(" · "))}</span>`;
   const prev=(l.priceHistory||[]).filter(h=>num(h.price)!=null && num(h.price)!==num(l.price)).slice(-1)[0]||null;
-  const wasHtml=prev?`<span class="was">${money(prev.price)}</span>`:"";
-  const change=prev?(num(prev.price)>num(l.price)?`<span class="cut">Price cut ${money(prev.price)} → ${money(l.price)}${l.priceChangedAt?" · spotted "+esc(ago(l.priceChangedAt)):""}</span>`:`<span class="up">Price up ${money(prev.price)} → ${money(l.price)}${l.priceChangedAt?" · spotted "+esc(ago(l.priceChangedAt)):""}</span>`):"";
-  const hist=histHtml(l);
-  const checkedAt=[l.lastChecked,l.lastSeen].filter(Boolean).sort().pop();
-  const freshTxt=l.gone?"":pg!=null?`<span class="away">not seen in ${pg} days</span>`:l.verified===false?`<span class="away">price not confirmed on the ad yet</span>`:checkedAt?`<span>price checked ${esc(ago(checkedAt))}</span>`:"";
-  const ref=l.refPrice?`<span>fair used ${money(l.refPrice)}${l.refBasis?` (${esc(l.refBasis)})`:""}</span>`:"";
-  const ship=num(l.shipCost)?`<span>+ ${money(l.shipCost)} shipping</span>`:sc.shipEst?`<span title="The ad shows no shipping price, so it's priced with the ${money(sc.shipEst)} estimate until it does">+ ${money(sc.shipEst)} shipping (estimate)</span>`:(l.ships===true?`<span>ships</span>`:"");
-  const fix=(!off && sc.remount)?`<span title="Counted in the cost, because the boot &amp; binding check says the bindings likely need a remount">+ ${money(sc.remount)} likely remount</span>`:"";
-  // v2.6 specs the title doesn't already say: underfoot (≈ when read off the model name) and the binding type.
-  const kd=kindOf(s), sp=specsOf(l), bt=specDef(kd,"bindingType");
-  const specTxt=!specDefs(kd).length?"":(sp.waistMm!=null?`<span title="${sp.waistFrom==="model name"?"Read off the model name; the collector confirms it from the ad or the maker's spec":sp.waistFrom==="spec"?"The maker's published width for this model":"From the ad"}">${sp.waistFrom==="model name"?"≈":""}${esc(sp.waistMm)} mm underfoot</span>`:"")
-    + (sp.bindingType&&bt?`<span>${esc(optLabel(bt,sp.bindingType))} bindings</span>`:sp.bindings==="none"?`<span>flat, no bindings</span>`:"");
   const lead=off?"":sc.damaged&&!outTxt?'<span style="color:var(--bad);font-weight:600">Damaged · </span>':ds==="deal"?'<span class="flag">Deal · </span>':ds==="concern"?'<span class="away">Has concerns · </span>':ds==="checking"?`<span class="away">${sc.yearLead?"Year being checked":"Being checked"} · </span>`:ds==="failed"?'<span style="color:var(--bad);font-weight:600">Likely not legit · </span>':outTxt?'<span class="away">Outside search · </span>':"";
-  const freshPill=(!off && freshListed(l))?`<span class="pill ok" title="The ad says it was listed in the last 24 hours">listed today</span>`:"";
-  const why=(whyOpen.has(l.id) && !off && sc.pct!=null)?`<span class="why">${esc(whyText(l,s,sc))}</span>`:"";
-  return `<article class="row${(st==="passed"||st==="outside"||off)?" passed":""}">
-    ${thumbHtml(l,"thumb")}
-    <div class="price"><span class="amt">${money(l.price)}</span>${wasHtml}${pb.pill}${pb.sub}</div>
-    <div class="title">${r.nw?'<span class="newtag">New</span>':""}${lead}${l.url?`<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(titleWithYear(l))}</a>`:esc(titleWithYear(l))}</div>
-    ${actsHtml(l)}
-    <div class="meta">${photos}${freshPill}${unv}${outPill}${yearPill}${holdPill}${stalePill}${compPill}${tb}${ckLabel}${isAll()?`<span>${esc(s.name)}</span>`:""}<span>${esc(site(l.source).name)}</span>${l.miles?`<span class="num">${miles(l.miles)}</span>`:""}<span>${esc(l.location||"")}</span>${distTxt}${specTxt}${ship}${fix}<span>${esc(l.seller||"")}${l.sellerType?` (${esc(l.sellerType)})`:""}</span>${ref}${change}${hist.btn}<span>${esc(listedText(l))}</span>${freshTxt}${why}${hist.body}${outNote}${yearNote}${holdNote}${radiusNote}${trackHtml(l)}${condHtml(l,s)}${off?"":bootHtml(l,s)}${lnote}${ckNote}</div>
+  let det="";
+  if(detOpen.has(l.id)){
+    const row=(k,v,cls)=>v?`<div${cls?` class="${cls}"`:""}><dt>${k}</dt><dd>${v}</dd></div>`:"";
+    const notes=[outTxt?`Outside this search: ${outTxt}`:"", holdTxt?`No deal alert until the ad or photos show ${holdTxt}`:"",
+      !off&&sc.yearLead?`A deal only if it is the newer version (fair ${money(sc.alt)}): ${adDiffers||sc.concern?"ask the seller for the year":"the year is being checked"}`:"",
+      sc.isDeal&&sc.radius!=null&&s.zip&&!sc.inRadius?(sc.homeDist==null?"Location unknown":`Outside your ${Number(sc.radius).toLocaleString("en-US")} mi`):"",
+      pg!=null?`Not seen in ${pg} days`:""].filter(Boolean).join(". ");
+    const yt=!tags?"":adDiffers?`${adDiffers}. Ask the seller`:ys&&ys.ad!=null?"From the ad":ys?"Estimated from the graphics in the photos":yearTag(l,s).tip;
+    const yp=!off&&sc.alt!=null?`. Priced as the older version (${money(l.refPrice)}); the newer one is ${money(sc.alt)}`:"";
+    const kd=kindOf(s), sp=specsOf(l), bt=specDef(kd,"bindingType");
+    const spec=!specDefs(kd).length?"":[sp.waistMm!=null?`${sp.waistFrom==="model name"?"≈":""}${sp.waistMm} mm underfoot`:"", sp.bindingType&&bt?`${optLabel(bt,sp.bindingType)} bindings`:sp.bindings==="none"?"flat, no bindings":""].filter(Boolean).join(", ");
+    // The condition line already names the damage, so the flag ds.py adds for it isn't repeated here (v2.17).
+    const flags=(ck?.flags||[]).filter(f=>!(ck.condition && /^(Damaged: |Condition not clear from the photos)/.test(f)));
+    const checkedAt=[l.lastChecked,l.lastSeen].filter(Boolean).sort().pop(), cond=condOf(l,s);
+    det=`<dl class="det">${row("Note",esc(notes),"warn")}${row("Fair price",l.refPrice?`${money(l.refPrice)}${l.refBasis?` (${esc(l.refBasis)})`:""}`:"")}${row("Year",esc(yt+yp))}${cond?.grade?row("Condition",condHtml(l,s)):""}${off||!bootHtml(l,s,"x")?"":`<div><dt>Boot fit</dt>${bootHtml(l,s,"dd")}</div>`}${row("Ski",esc(spec))}${row("Seller",esc(`${l.seller||""}${l.sellerType?` (${l.sellerType})`:""}`.trim()))}${row("From the ad",esc(l.note||""))}${row("Our check",ck&&(ck.summary||flags.length)?`<span class="cnote${ck.status==="failed"?" bad":""}">${esc(ck.summary||"")}${flags.length?` Concerns: ${esc(flags.join("; "))}`:""}</span>`:"")}${row("Prices",esc(histText(l)))}${row("Last seen",l.gone?"":l.verified===false?"price not confirmed on the ad yet":checkedAt?esc(ago(checkedAt)):"")}</dl>`;
+  }
+  return {off, tags, pills, where, facts, lead, det, was:prev?`<span class="was">${money(prev.price)}</span>`:"",
+    why:(whyOpen.has(l.id) && !off && sc.pct!=null)?`<span class="why">${esc(whyText(l,s,sc))}</span>`:""};
+}
+const titleHtml=(r,x)=>{ const n=esc(cardTitle(r.l,r.s)); return `<div class="title">${r.nw?'<span class="newtag">New</span>':""}${x.lead}${r.l.url?`<a href="${esc(r.l.url)}" target="_blank" rel="noopener">${n}</a>`:n}</div>`; };
+const metaHtml=(r,x)=>`<div class="meta">${x.tags}${x.pills}${x.where}${x.facts}${detBtn(r.l)}${x.why}${trackHtml(r.l)}${x.det}</div>`;
+function rowHtml(r){
+  const x=cardParts(r), pb=priceBits(r);
+  return `<article class="row${(r.st==="passed"||r.st==="outside"||x.off)?" passed":""}">
+    ${thumbHtml(r.l,"thumb")}
+    <div class="price"><span class="amt">${money(r.l.price)}</span>${x.was}${pb.pill}${pb.sub}</div>
+    ${titleHtml(r,x)}
+    ${actsHtml(r.l)}
+    ${metaHtml(r,x)}
   </article>`;
 }
 // Gallery view (v2.12): one card per listing, photo first.
 function cardHtml(r){
-  const {l,s,sc,d,st,pg}=r, off=l.gone||pg!=null, pb=priceBits(r);
-  const where=[site(l.source).name, l.location, d!=null?`${Math.round(d).toLocaleString("en-US")} mi away`:""].filter(Boolean).join(" · ");
-  const sp=specsOf(l), bt=specDef(kindOf(s),"bindingType");
-  const spec=[sp.waistMm!=null?`${sp.waistMm} mm underfoot`:"", sp.bindingType&&bt?`${optLabel(bt,sp.bindingType)} bindings`:"", l.miles?miles(l.miles):""].filter(Boolean).join(" · ");
-  const ck=l.check, ckl=!ck?"":ck.status==="passed"?'<span class="pill ok">checked ✓</span>':ck.status==="failed"?'<span class="pill bad">failed check</span>':ck.status==="caution"?'<span class="pill unv">caution</span>':'<span class="pill over">check pending</span>';
-  const ds=r.ds, lead=off?"":sc.damaged&&!sc.outside.length?'<span style="color:var(--bad);font-weight:600">Damaged · </span>':ds==="deal"?'<span class="flag">Deal · </span>':ds==="checking"?'<span class="away">Being checked · </span>':"";
-  return `<article class="gcard${(st==="passed"||st==="outside"||off)?" passed":""}">
-    ${thumbHtml(l,"gimg")}
+  const x=cardParts(r), pb=priceBits(r);
+  return `<article class="gcard${(r.st==="passed"||r.st==="outside"||x.off)?" passed":""}">
+    ${thumbHtml(r.l,"gimg")}
     <div class="gbody">
-      <div class="gtop"><span class="amt">${money(l.price)}</span>${pb.pill}${pb.sub}</div>
-      <div class="title">${r.nw?'<span class="newtag">New</span>':""}${lead}${l.url?`<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(titleWithYear(l))}</a>`:esc(titleWithYear(l))}</div>
-      <div class="meta">${isAll()?`<span>${esc(s.name)}</span>`:""}<span>${esc(where)}</span>${spec?`<span>${esc(spec)}</span>`:""}<span>${esc(listedText(l))}</span>${(!off&&freshListed(l))?'<span class="pill ok">listed today</span>':""}${ckl}${l.gone?'<span class="pill over">gone</span>':pg!=null?'<span class="pill over">probably gone</span>':""}${(whyOpen.has(l.id)&&!off&&sc.pct!=null)?`<span class="why">${esc(whyText(l,s,sc))}</span>`:""}${condHtml(l,s,true)}${off?"":bootHtml(l,s)}${trackHtml(l)}</div>
-      ${actsHtml(l)}
+      <div class="gtop"><span class="amt">${money(r.l.price)}</span>${x.was}${pb.pill}${pb.sub}</div>
+      ${titleHtml(r,x)}
+      ${metaHtml(r,x)}
+      ${actsHtml(r.l)}
     </div>
   </article>`;
 }
@@ -2593,7 +2635,7 @@ function trackAct(l, v, btn){
 }
 $("list").addEventListener("click",e=>{
   const w=e.target.closest("[data-why]"); if(w){ const id=w.dataset.why; whyOpen.has(id)?whyOpen.delete(id):whyOpen.add(id); renderResults(); return; }
-  const h=e.target.closest("[data-hist]"); if(h){ const id=h.dataset.hist; histOpen.has(id)?histOpen.delete(id):histOpen.add(id); renderResults(); return; }
+  const h=e.target.closest("[data-det]"); if(h){ const id=h.dataset.det; detOpen.has(id)?detOpen.delete(id):detOpen.add(id); renderResults(); const n=[...$("list").querySelectorAll("[data-det]")].find(x=>x.dataset.det===id); if(n) n.focus({preventScroll:true}); return; }
   const c=e.target.closest("[data-cmp]"); if(c){ const id=c.dataset.cmp; CMP=CMP.includes(id)?CMP.filter(x=>x!==id):[...CMP,id].slice(0,CMP_MAX); saveCmp(); renderResults(); return; }
   const t=e.target.closest("[data-trk]"); if(t){ const l=listings.find(x=>x.id===t.dataset.id); if(l && canWrite) trackAct(l, t.dataset.trk, t); return; }
   const b=e.target.closest("button.act[data-v]"); if(!b || !db || !canWrite) return;
@@ -3162,7 +3204,7 @@ $("e_delete").onclick=async()=>{
     $("status").textContent=`${on===searches.length?searches.length:`${on} of ${searches.length}`} search${searches.length===1?"":"es"} on · ${listings.length} listing${listings.length===1?"":"s"} · ${deals} deal${deals===1?"":"s"}`; } };
   // Once data has loaded, a failed 60-second refresh keeps what's on screen; the next good refresh clears this line.
   const fail=e=>{ clearTimeout(timer); $("status").textContent=e?.code==="revoked"?"Access to this page's data ended.":(got.s&&got.l)?"Couldn't refresh just now. Showing what loaded; it tries again in a minute.":"Couldn't load your data. Reload the page to try again."; };
-  db.collection("meta").onSnapshot(snap=>{ const d=snap.docs.find(x=>x.id==="rules"); applyRulesDoc(d?d.data():null); const fp=snap.docs.find(x=>x.id==="fairPrices"); FAIR=fp?fp.data():null; const a=snap.docs.find(x=>x.id==="architecture"); try{ setArch(a?a.data():null); }catch(e){ ARCH=null; archState="missing"; } refreshMarkets(); render(); }, ()=>{ ARCH=null; archState="missing"; if(tab==="how") render(); });
+  db.collection("meta").onSnapshot(snap=>{ const d=snap.docs.find(x=>x.id==="rules"); applyRulesDoc(d?d.data():null); const fp=snap.docs.find(x=>x.id==="fairPrices"); FAIR=fp?fp.data():null; const yg=snap.docs.find(x=>x.id==="yearGuide"); GUIDE=yg&&Array.isArray(yg.data().models)?yg.data().models:[]; const a=snap.docs.find(x=>x.id==="architecture"); try{ setArch(a?a.data():null); }catch(e){ ARCH=null; archState="missing"; } refreshMarkets(); render(); }, ()=>{ ARCH=null; archState="missing"; if(tab==="how") render(); });
   db.collection("searches").onSnapshot(snap=>{ searches=snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>String(a.createdAt||"").localeCompare(String(b.createdAt||""))); if(!snap.metadata.fromCache){ got.s=true; searchesLoaded=true; } done(); render(); }, fail);
   db.collection("listings").onSnapshot(snap=>{ listings=snap.docs.map(d=>({id:d.id,...d.data()})); if(!snap.metadata.fromCache) got.l=true; done(); render(); }, fail);
   db.collection("runs").orderBy("at","desc").limit(300).onSnapshot(snap=>{ runs=snap.docs.map(d=>({id:d.id,...d.data()})); render(); }, ()=>{});

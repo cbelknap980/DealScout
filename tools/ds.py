@@ -20,6 +20,7 @@ Commands (run `ds.py help` for the list):
                                    boot & binding check line for the email (v2.18)
   queue <searchId> refresh [--for cloud|pc]   what to re-open this run, in order, capped
   queue <searchId> photos          what needs a photo check or price re-confirm, best deal first
+  queue <searchId> years           (v2.19, PC) open ski listings whose year nothing gives yet: estimate it from the photos
   queue <searchId> watched         (v2.12) Cameron's watched listings whose price dropped, hit his target or went away
   queue <searchId> offers          (v2.12) Close listings near you for the weekly worth-an-offer email, and whether it is due
   zip <zip> | city "<City, ST>"    coordinates; dist <lat> <lng> [--zip Z] miles
@@ -1866,7 +1867,7 @@ def op_upsert(st, items, at):
             die(f"upsert {inc.get('id')}: yearSpan must be [first year, last year], e.g. [2024, 2025] or [2023, 2023]")
     for inc in items:
         if COLLECTOR == "cloud":  # v2.17: only the PC looks at photos
-            inc = {k: v for k, v in inc.items() if k != "yearSpan"}
+            inc = {k: v for k, v in inc.items() if k not in ("yearSpan", "yearLook")}
         elif inc.get("yearSpan"):
             inc = dict(inc, yearSpan=clean_span(inc["yearSpan"]))
         inc = {k: v for k, v in inc.items() if k not in ("status", "specsAuto", "liveSign", "liveAt", "bootFit")}  # status is Cameron's; the rest ds.py's
@@ -2734,13 +2735,16 @@ def offers_due(st, sid, now=None):
 
 
 def cmd_queue(st, argv):
-    """queue <searchId> refresh|photos|watched|offers [--for cloud|pc] [--all] [--json]
+    """queue <searchId> refresh|photos|years|watched|offers [--for cloud|pc] [--all] [--json]
     refresh: open listings due for a price refresh, in the rules' order, capped at numbers.maxRefreshPerRun.
     photos:  deal-priced listings that need the PC's photo check or a price re-confirm, best deal first.
+    years:   (v2.19) open listings of a table search with a photo and no model year from the ad or the photos, nearest
+             first, capped at numbers.maxYearLooksPerRun. One with yearLook (the photos were looked at and didn't settle
+             it) stays out.
     watched: (v2.12) listings Cameron watches whose price dropped, reached his target or went away since the last email.
     offers:  (v2.12) Close-rated listings near you for the weekly worth-an-offer email, and whether that email is due."""
-    if len(argv) < 2 or argv[1] not in ("refresh", "photos", "watched", "offers"):
-        die("queue <searchId> refresh|photos|watched|offers [--for cloud|pc] [--all] [--json]")
+    if len(argv) < 2 or argv[1] not in ("refresh", "photos", "years", "watched", "offers"):
+        die("queue <searchId> refresh|photos|years|watched|offers [--for cloud|pc] [--all] [--json]")
     if argv[1] in ("watched", "offers"):
         return cmd_queue_mail(st, argv)
     sid, kind = argv[0], argv[1]
@@ -2763,7 +2767,13 @@ def cmd_queue(st, argv):
         if srcs is not None and l.get("source") not in srcs:
             continue
         sc = score(l, s, mk, nums)
-        if kind == "photos":
+        if kind == "years":
+            if (model_years(l) or l.get("yearLook") or outside_hidden(l, sc) or probably_gone(l, sc, sites, nums) is not None
+                    or not (l.get("photoUrls") or l.get("cardPhoto")) or not graphics_for(st, l, s)):
+                continue
+            rows.append((l, sc, (sc["homeDist"] if sc["homeDist"] is not None else 1e9, l.get("foundAt") or ""),
+                         f"estimate the model year from the photos with `ds graphics {l['id']}`"))
+        elif kind == "photos":
             if not (sc["photoWork"] or sc["reconfirm"]):
                 continue
             why = "re-confirm price" if sc["reconfirm"] else (
@@ -2801,14 +2811,14 @@ def cmd_queue(st, argv):
             rows.append((l, sc, (tier, last), why))
     rows.sort(key=lambda x: x[2])
     total = len(rows)
-    if kind == "refresh" and "--all" not in argv:
-        rows = rows[: int(nums.get("maxRefreshPerRun", 25))]
+    if kind in ("refresh", "years") and "--all" not in argv:
+        rows = rows[: int(nums.get("maxRefreshPerRun", 25) if kind == "refresh" else nums.get("maxYearLooksPerRun", 12))]
     if "--json" in argv:
         print(json.dumps([dict(l, _score=sc, _why=why) for l, sc, _, why in rows], indent=1, ensure_ascii=False))
         return
     for l, sc, _, why in rows:
         print(line(l, sc) + f" | {why}")
-    print(f"({len(rows)} of {total} {'due for refresh' if kind == 'refresh' else 'needing photo checks or a price re-confirm'})")
+    print(f"({len(rows)} of {total} {dict(refresh='due for refresh', years='with no model year yet').get(kind, 'needing photo checks or a price re-confirm')})")
 
 
 def cmd_queue_mail(st, argv):
@@ -3482,7 +3492,7 @@ def cmd_graphics(st, argv):
         if not g:
             die(f"graphics: the year guide has no entry for {l.get('title')!r}; settle the year from the ad or two web look-ups instead")
         print(f"{l['id']}: {l.get('title')} · year now: {years_text(model_years(l))}")
-        for i, u in enumerate((l.get("photoUrls") or [])[:12], start=1):
+        for i, u in enumerate((l.get("photoUrls") or [l["cardPhoto"]] if l.get("photoUrls") or l.get("cardPhoto") else [])[:12], start=1):
             print(f"  ad photo {i}: {u}")
     else:
         want = set(fold(q).split())
@@ -3503,7 +3513,7 @@ def cmd_graphics(st, argv):
         for u in k.get("images") or []:
             print("      " + u)
     print('Send what the photos show as "yearSpan": [first, last] with ds upsert, one year as [2023, 2023]. A look that fits none of '
-          "these: send no yearSpan and name it in the run note.")
+          "these: send no yearSpan, send \"yearLook\": \"<what you see>\" (v2.19, keeps it off the years queue) and name it in the run note.")
 
 
 def cmd_match(st, argv):

@@ -18,6 +18,7 @@
 
   Collections the page asks for, and the files behind them
     meta      rules.json (doc "rules") + fair-prices.json (doc "fairPrices", read only, v2.9)
+              + ski-graphics.json (doc "yearGuide", read only, v2.19)
               + architecture.json from this site (doc "architecture")
     searches  searches.json                         (read and write)
     listings  listings/*.json + pasted.json, with status.json laid over each listing
@@ -159,6 +160,9 @@
       // v2.9: the fair-price table the table searches (search.priceList) are priced from. ds.py writes it; the page only shows it.
       var fair = fileJson("fair-prices.json", null);
       if (fair && typeof fair === "object") out.push({ id: "fairPrices", data: fair });
+      // v2.19: the year guide, for the years a model was sold in when no photo has been matched to one yet.
+      var guide = fileJson("ski-graphics.json", null);
+      if (guide && typeof guide === "object") out.push({ id: "yearGuide", data: guide });
       if (arch) out.push({ id: "architecture", data: arch });
     } else if (name === "searches") {
       var s = fileJson("searches.json", {});
