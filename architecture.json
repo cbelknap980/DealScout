@@ -1,6 +1,6 @@
 {
  "title": "Two collectors and the page share one private data repo and one rules record",
- "version": "2.19",
+ "version": "2.19.1",
  "builtFrom": "index.html + js/github-db.js, manifest.webmanifest, collectors/cloud.md and pc.md, tools/ds.py and run_now.py, rules.json v1.22, fair-prices.json (list 2026-12-21 r3) and ski-graphics.json (12 models), as of Dec 23",
  "updatedAt": "2026-12-23",
  "columns": [
@@ -587,7 +587,8 @@
     "The price rating is a label: a listing rated Deal price is a checked deal only once its checks pass, and the rating bands start at the search's own deal line",
     "New since your last visit, the Photos view and the compare picks are kept in this browser only; Cameron's marks and tracker live in status.json",
     "A search with Facebook centers gets fbRadiusKm from its radiusMi whenever the editor saves it (v2.12 fix: the radius change from 150 to 25 mi had left Facebook at 150 mi)",
-    "For the boot & binding check the page shows the result ds.py saved and adds its cost; it never works the fit out itself (v2.18)"
+    "For the boot & binding check the page shows the result ds.py saved and adds its cost; it never works the fit out itself (v2.18)",
+    "The app icon (a magnifying glass over a price tag) and the install manifest are linked in the page's head; browsers ignore them anywhere else (v2.19.1)"
    ],
    "keywords": [
     "page",
